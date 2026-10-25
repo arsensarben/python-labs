@@ -1,64 +1,84 @@
-# Демонстрация global (Область видимости)
+import os
+
+# Словник для консольного рендеру (фіксує проблему "поплившої" сітки)
+TILES_CONSOLE = {
+    "#": "██",       # Надійний подвійний блок замість емодзі-стіни
+    ".": "  ",       # Рівно два пробіли для ідеальної ширини
+    "@": "😎",
+    "K": "🗝️ ",
+    "D": "🔒",
+    "E": "🏁",
+    "X": "☠️ "       # Пастка
+}
+
+# Демонстрація global (Область видимості)
 TOTAL_STEPS = 0  
 
 def main():
     global TOTAL_STEPS
     
-    # Демонстрація базових типов: float, bool
+    # Демонстрація базових типів (float, bool, NoneType)
     score_multiplier = 1.5 
     is_playing = True
     has_key = False
-    
-    # Демонстрація NoneType 
     last_action = None 
     
-    # # - стіна, . - пусто, K - ключ, D - двері, E - вихід, X - ловушка
-    board = [
-        list("#######"),
-        list("#..K#E#"),
-        list("###.#D#"),
-        list("#X....#"),
-        list("#######")
-    ]
-    
-    # Координати гравця (int)
-    player_x, player_y = 1, 1
+    # Стан гри (Рівень із txt-файла + Стан гри як дані)
+    board = []
+    player_x, player_y = 0, 0
 
-    # 1. Вложена функція
+    # Завантажуємо рівень з файлу
+    try:
+        with open("level1.txt", "r", encoding="utf-8") as f:
+            for y, line in enumerate(f.readlines()):
+                row = list(line.strip())
+                # Знаходимо стартову позицію гравця
+                if "@" in row:
+                    player_x = row.index("@")
+                    player_y = y
+                    row[player_x] = "." # Затираємо гравця на самій карті звичайною підлогою
+                board.append(row)
+    except FileNotFoundError:
+        print("Помилка: Файл level1.txt не знайдено!")
+        return
+
+    # 1. Вкладена функція (Функції)
     def print_board():
-        print(f"\n--- Кроків: {TOTAL_STEPS} ---")
-        # Демонстрація вложеній функції len(), циклів for и генератора range
+        # Очищення консолі перед кожним кадром
+        os.system('cls' if os.name == 'nt' else 'clear')
+        print(f"--- Кроків: {TOTAL_STEPS} | Ключ: {'Є' if has_key else 'Немає'} ---")
+        
+        # Демонстрація функцій len(), циклів for та генератора range
         for y in range(len(board)):
             row_str = ""
             for x in range(len(board[y])):
                 if x == player_x and y == player_y:
-                    row_str += "@@" # Гравець
+                    row_str += TILES_CONSOLE["@"]
                 else:
-                    # Двійні символи роблять сітку ідеально квадратною
                     cell = board[y][x]
-                    if cell == "#": row_str += "##"
-                    elif cell == ".": row_str += "  "
-                    elif cell == "K": row_str += "K "
-                    elif cell == "D": row_str += "[]"
-                    elif cell == "E": row_str += "->"
-                    elif cell == "X": row_str += "XX"
+                    row_str += TILES_CONSOLE.get(cell, "??")
             print(row_str)
 
-    # 2. Функція с positional-only параметром '/' 
+    # 2. Функція з positional-only параметром '/' 
     def get_input(prompt_msg: str, /) -> str:
+
         while True:
             move = input(prompt_msg).upper()
+
             if move == "W" or move == "A" or move == "S" or move == "D" or move == "Q":
                 return move
             else:
                 print("Помилка! Тільки W, A, S, D або Q.")
+
                 continue 
 
-    # 3. Функція с необов'язковим параметром keyword arg 
+    # 3. Функція з необов'язковим параметром keyword arg 
     def try_move(dx: int, dy: int, step_size: int = 1) -> None:
+        # Демонстрація nonlocal (Область видимості)
         nonlocal player_x, player_y, has_key, is_playing 
         global TOTAL_STEPS
         
+        # Демонстрація lambda 
         calc_pos = lambda p, d, s: p + d * s
         
         new_x = calc_pos(player_x, dx, step_size)
@@ -69,36 +89,38 @@ def main():
             
         cell = board[new_y][new_x]
         
+
         if cell == "#":
-            return # Уперлись в стіну
+            return # Уперлися в стіну
         elif cell == "D":
             if has_key:
                 board[new_y][new_x] = "." # Відкриваємо двері
             else:
-                print("Двері заперті! Знайди ключ 'K'.")
+                input("Двері зачинено! Знайди ключ 'K'. (Натисни Enter)")
                 return
                 
         # Робимо крок
         player_x, player_y = new_x, new_y
         TOTAL_STEPS += 1
         
-        # Перевіряємо клітинку ПОСЛЕ кроку
+        # Перевірка клітинки ПІСЛЯ кроку (виграш/програш/приз)
         current = board[player_y][player_x]
         if current == "K":
             has_key = True
             board[player_y][player_x] = "."
-            print("Ти підібрав ключ!")
+            input("Ти підібрав ключ! (Натисни Enter)")
         elif current == "E":
-            print(f"Перемога! Твои очки: {int(TOTAL_STEPS * score_multiplier)}")
+            # Демонстрація вбудованої функції int()
+            print(f"Перемога! Твої бали: {int(TOTAL_STEPS * score_multiplier)}")
             is_playing = False
         elif current == "X":
-            print("Ловушка! Ти проиграв 💀")
+            print("Пастка! Ти програв 💀")
             is_playing = False
 
     # ІГРОВИЙ ЦИКЛ 
     while is_playing:
         print_board()
-        action = get_input("Куди ідемо? (W/A/S/D) или Q для вихіда: ")
+        action = get_input("Куди йдемо? (W/A/S/D) або Q: ")
         
         if action == "W": try_move(0, -1)
         elif action == "S": try_move(0, 1)
@@ -106,14 +128,16 @@ def main():
         elif action == "D": try_move(1, 0)
         elif action == "Q":
             print("Вихід з гри...")
-            # Демонстрація break
+
             break 
     else:
-        print("Ігровий цикл закінчився по правилам.")
-        
-    # Демонстрація вбудованої функції sum
-    empty_cells = sum(row.count(".") for row in board)
-    print(f"На полі залишилось вільних клітинок: {empty_cells}")
 
+        print("Ігровий цикл завершено.")
+        
+    # Демонстрація функції sum
+    empty_cells = sum(row.count(".") for row in board)
+    print(f"На карті залишилось вільних клітинок підлоги: {empty_cells}")
+
+# Точка входу
 if __name__ == "__main__":
     main()
