@@ -1,7 +1,7 @@
 import os
 from datetime import datetime
 
-LEVEL_FILE = "level1.txt"
+LEVEL_FILES = ["level1.txt", "level2.txt", "level3.txt"]
 RESULTS_FILE = "results.txt"
 
 # Властивості клітинок: символ -> словник
@@ -91,10 +91,12 @@ def main():
     last_action = None
     score = 0
 
+    level_index = 0      # номер поточного рівня в LEVEL_FILES
+
     try:
-        board, player_pos = load_level(LEVEL_FILE)
-    except FileNotFoundError:
-        print(f"Помилка: файл {LEVEL_FILE} не знайдено!")
+        board, player_pos = load_level(LEVEL_FILES[level_index])
+    except FileNotFoundError as error:
+        print(f"Помилка: не знайдено файл рівня ({error.filename})!")
         return
 
     collected = set()            # назви зібраних предметів
@@ -104,8 +106,15 @@ def main():
         os.system("cls" if os.name == "nt" else "clear")
 
         keys_left = sum(row.count("K") for row in board)
-        labels = ("Кроків", "Клітинок", "Бали", "Ключів на карті", "Хід")
-        values = (TOTAL_STEPS, len(visited), score, keys_left, last_action or "-")
+        labels = ("Рівень", "Кроків", "Клітинок", "Бали", "Ключів на карті", "Хід")
+        values = (
+            f"{level_index + 1}/{len(LEVEL_FILES)}",
+            TOTAL_STEPS,
+            len(visited),
+            score,
+            keys_left,
+            last_action or "-",
+        )
         print(" | ".join(f"{label}: {value}" for label, value in zip(labels, values)))
 
         for y, row in enumerate(board):
@@ -123,7 +132,7 @@ def main():
             print("Помилка! Тільки W, A, S, D або Q.")
 
     def try_move(direction: tuple, step_size: int = 1) -> None:
-        nonlocal player_pos, outcome, is_playing, score
+        nonlocal board, player_pos, outcome, is_playing, score, level_index
         global TOTAL_STEPS
 
         dx, dy = direction
@@ -159,7 +168,16 @@ def main():
             notify(f"Ти підібрав {tile['name']}! +{tile['points']} балів")
 
         outcome = tile.get("finish")
-        if outcome:
+        if outcome == "win" and level_index + 1 < len(LEVEL_FILES):
+            # Перемога, але рівні ще є: вантажимо наступний
+            level_index += 1
+            notify(f"Рівень пройдено! Далі — рівень {level_index + 1}.")
+            board, player_pos = load_level(LEVEL_FILES[level_index])
+            collected.clear()
+            visited.clear()
+            visited.add(player_pos)
+            outcome = None
+        elif outcome:
             is_playing = False
 
     # Ігровий цикл
@@ -175,7 +193,13 @@ def main():
     else:
         print_board()
         print(END_MESSAGES.get(outcome, "Гру завершено."))
-        save_result(RESULTS_FILE, result=outcome, steps=TOTAL_STEPS, score=score)
+        save_result(
+            RESULTS_FILE,
+            result=outcome,
+            steps=TOTAL_STEPS,
+            score=score,
+            level=level_index + 1,
+        )
         show_top(load_records(RESULTS_FILE))
 
 
