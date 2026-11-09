@@ -1,9 +1,11 @@
 import os
+import pickle
 from datetime import datetime
 
 LEVEL_FILES = ["level1.txt", "level2.txt", "level3.txt"]
 RESULTS_FILE = "results.txt"
 PROGRESS_FILE = "progress.txt"
+SAVE_FILE = "savegame.pkl"
 
 # Властивості клітинок: символ -> словник
 TILES = {
@@ -206,9 +208,9 @@ def main():
         while True:
             move = input(prompt_msg).upper()
 
-            if move in DIRECTIONS or move == "Q":
+            if move in DIRECTIONS or move in ("Q", "P", "L"):
                 return move
-            print("Помилка! Тільки W, A, S, D або Q.")
+            print("Помилка! Тільки W, A, S, D, P (зберегти), L (завантажити) або Q.")
 
     def try_move(direction: tuple, step_size: int = 1) -> None:
         nonlocal board, player_pos, outcome, is_playing, score, level_index
@@ -260,15 +262,62 @@ def main():
         elif outcome:
             is_playing = False
 
+    def save_game() -> None:
+        """Зберігає поточний стан гри у двійковий файл (pickle)."""
+        state = {
+            "name": name,
+            "level_index": level_index,
+            "board": board,
+            "player_pos": player_pos,
+            "collected": collected,
+            "visited": visited,
+            "steps": TOTAL_STEPS,
+            "score": score,
+        }
+        with open(SAVE_FILE, "wb") as f:
+            pickle.dump(state, f)
+        notify("Гру збережено.")
+
+    def load_game() -> bool:
+        """Завантажує стан з файлу збереження. Повертає True, якщо вдалось."""
+        nonlocal name, level_index, board, player_pos, collected, visited, score
+        global TOTAL_STEPS
+
+        try:
+            with open(SAVE_FILE, "rb") as f:
+                state = pickle.load(f)
+            loaded = (
+                state["name"], state["level_index"], state["board"],
+                state["player_pos"], state["collected"], state["visited"],
+                state["score"], state["steps"],
+            )
+        except Exception:  # pickle на биттих даних кидає різні винятки
+            notify("Збереження не знайдено або пошкоджене.")
+            return False
+
+        name, level_index, board, player_pos, collected, visited, score, TOTAL_STEPS = loaded
+        notify("Гру завантажено.")
+        return True
+
+    if os.path.exists(SAVE_FILE):
+        if input("Знайдено збереження. Завантажити? (Y — так, інше — ні): ").strip().upper() == "Y":
+            load_game()
+
     # Ігровий цикл
     while is_playing:
         print_board()
-        action = get_input("Куди йдемо? (W/A/S/D) або Q: ")
+        action = get_input("Куди йдемо? (W/A/S/D), P — зберегти, L — завантажити, Q — вихід: ")
         last_action = action
 
         if action == "Q":
             print("Вихід з гри...")
             break
+        if action == "P":
+            save_game()
+            continue
+        if action == "L":
+            load_game()
+            continue
         try_move(DIRECTIONS[action])
     else:
         print_board()
