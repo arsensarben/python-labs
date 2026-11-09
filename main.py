@@ -1,5 +1,6 @@
 import os
 import pickle
+from collections import deque
 from datetime import datetime
 
 LEVEL_FILES = ["level1.txt", "level2.txt", "level3.txt"]
@@ -39,6 +40,38 @@ def find_cells(field, symbol):
         if cell == symbol
     ]
 
+def bfs_reachable(field, start, doors_open):
+    """BFS: множина клітинок, досяжних зі start. Пастки вважаємо смертельними."""
+    visited = {start}
+    queue = deque([start])
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in DIRECTIONS.values():
+            nx, ny = x + dx, y + dy
+            if (nx, ny) in visited or not (0 <= ny < len(field) and 0 <= nx < len(field[ny])):
+                continue
+            tile = TILES.get(field[ny][nx], UNKNOWN_TILE)
+            passable = tile["walkable"] or (doors_open and tile.get("needs_key"))
+            if passable and tile.get("finish") != "lose":
+                visited.add((nx, ny))
+                queue.append((nx, ny))
+    return visited
+def check_reachability(field):
+    """Перевіряє, що ключі й вихід досяжні. Повертає список помилок."""
+    errors = []
+    start = find_cells(field, "@")[0]
+    keys = find_cells(field, "K")
+    exits = find_cells(field, "E")
+    without_doors = bfs_reachable(field, start, doors_open=False)
+    with_doors = bfs_reachable(field, start, doors_open=True)
+    if find_cells(field, "D") and not any(key in without_doors for key in keys):
+        errors.append("жоден ключ не досяжний без відчинення дверей")
+    for key in keys:
+        if key not in with_doors:
+            errors.append(f"ключ {key} недосяжний")
+    if not any(cell in with_doors for cell in exits):
+        errors.append("вихід недосяжний")
+    return errors
 
 def validate_level(field):
     """Перевіряє розмітку рівня. Повертає список знайдених помилок."""
@@ -69,6 +102,10 @@ def validate_level(field):
     if find_cells(field, "D") and not find_cells(field, "K"):
         errors.append("є двері 'D', але немає жодного ключа 'K'")
 
+    # Досяжність має сенс, лише коли розмітка коректна
+    if not errors:
+        errors += check_reachability(field)
+        
     return errors
 
 
