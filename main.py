@@ -3,6 +3,7 @@ from datetime import datetime
 
 LEVEL_FILES = ["level1.txt", "level2.txt", "level3.txt"]
 RESULTS_FILE = "results.txt"
+PROGRESS_FILE = "progress.txt"
 
 # Властивості клітинок: символ -> словник
 TILES = {
@@ -112,9 +113,34 @@ def show_top(records, count=3):
         return
 
     best, *others = wins[:count]
-    print(f"Рекорд: {best['score']} балів за {best['steps']} кроків ({best['date']})")
+    print(f"Рекорд: {best.get('name', '?')} — {best['score']} балів за {best['steps']} кроків ({best['date']})")
     for place, rec in enumerate(others, start=2):
-        print(f"  {place}. {rec['score']} балів за {rec['steps']} кроків ({rec['date']})")
+        print(f"  {place}. {rec.get('name', '?')} — {rec['score']} балів за {rec['steps']} кроків ({rec['date']})")
+
+
+def ask_name():
+    """Питає ім'я гравця. Символи ; і = прибираємо: вони ламають формат файлів."""
+    raw = input("Ім'я гравця: ").strip()
+    name = "".join(ch for ch in raw if ch not in ";=")
+    return name or "Гравець"
+
+
+def load_progress(path):
+    """Читає прогрес: словник {ім'я: номер рівня, з якого продовжити (з 0)}."""
+    if not os.path.exists(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        lines = [line.strip() for line in f if line.strip()]
+    return {name: int(level) for name, level in (line.split("=", 1) for line in lines)}
+
+
+def save_progress(path, name, level_index):
+    """Оновлює прогрес гравця і перезаписує файл."""
+    progress = load_progress(path)
+    progress[name] = level_index
+    with open(path, "w", encoding="utf-8") as f:
+        for player, level in progress.items():
+            f.write(f"{player}={level}\n")
 
 
 def notify(*messages):
@@ -143,6 +169,14 @@ def main():
     except ValueError as error:
         print(f"Помилка рівня: {error}")
         return
+
+    name = ask_name()
+    saved_level = min(load_progress(PROGRESS_FILE).get(name, 0), len(LEVEL_FILES) - 1)
+    if saved_level > 0:
+        answer = input(f"Продовжити з рівня {saved_level + 1}? (Y — так, інше — з початку): ")
+        if answer.strip().upper() == "Y":
+            level_index = saved_level
+            board, player_pos = load_level(LEVEL_FILES[level_index])
 
     collected = set()            # назви зібраних предметів
     visited = {player_pos}       # унікальні клітинки, де побував гравець
@@ -216,6 +250,7 @@ def main():
         if outcome == "win" and level_index + 1 < len(LEVEL_FILES):
             # Перемога, але рівні ще є: вантажимо наступний
             level_index += 1
+            save_progress(PROGRESS_FILE, name, level_index)
             notify(f"Рівень пройдено! Далі — рівень {level_index + 1}.")
             board, player_pos = load_level(LEVEL_FILES[level_index])
             collected.clear()
@@ -240,11 +275,14 @@ def main():
         print(END_MESSAGES.get(outcome, "Гру завершено."))
         save_result(
             RESULTS_FILE,
+            name=name,
             result=outcome,
             steps=TOTAL_STEPS,
             score=score,
             level=level_index + 1,
         )
+        if outcome == "win":
+            save_progress(PROGRESS_FILE, name, 0)  # гру пройдено: наступного разу з першого рівня
         show_top(load_records(RESULTS_FILE))
 
 
