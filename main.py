@@ -1,143 +1,183 @@
 import os
+from datetime import datetime
 
-# Словник для консольного рендеру (фіксує проблему "поплившої" сітки)
-TILES_CONSOLE = {
-    "#": "██",       # Надійний подвійний блок замість емодзі-стіни
-    ".": "  ",       # Рівно два пробіли для ідеальної ширини
-    "@": "😎",
-    "K": "🗝️ ",
-    "D": "🔒",
-    "E": "🏁",
-    "X": "☠️ "       # Пастка
+LEVEL_FILE = "level1.txt"
+RESULTS_FILE = "results.txt"
+
+# Властивості клітинок: символ -> словник
+TILES = {
+    "#": {"name": "стіна", "view": "██", "walkable": False, "points": 0},
+    ".": {"name": "підлога", "view": "  ", "walkable": True, "points": 0},
+    "K": {"name": "ключ", "view": "🗝️ ", "walkable": True, "points": 10, "pickup": True},
+    "D": {"name": "двері", "view": "🔒", "walkable": False, "points": 0, "needs_key": True},
+    "E": {"name": "вихід", "view": "🏁", "walkable": True, "points": 100, "finish": "win"},
+    "X": {"name": "пастка", "view": "☠️ ", "walkable": True, "points": 0, "finish": "lose"},
 }
+UNKNOWN_TILE = {"name": "невідомо", "view": "??", "walkable": False, "points": 0}
 
-# Демонстрація global (Область видимості)
-TOTAL_STEPS = 0  
+# Символ -> те, що малюємо в консолі (стіна подвійним блоком, щоб сітка не "пливла")
+TILES_CONSOLE = {symbol: props["view"] for symbol, props in TILES.items()}
+TILES_CONSOLE["@"] = "😎"
+
+# Клавіша -> напрямок (dx, dy)
+DIRECTIONS = {"W": (0, -1), "S": (0, 1), "A": (-1, 0), "D": (1, 0)}
+
+END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Пастка! Ти програв 💀"}
+
+TOTAL_STEPS = 0  # лічильник кроків (демонстрація global)
+
+
+def load_level(path):
+    """Читає рівень з файлу. Повертає матрицю field[y][x] і старт гравця (x, y)."""
+    with open(path, "r", encoding="utf-8") as f:
+        lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+
+    field = [list(line) for line in lines]
+    starts = [
+        (x, y)
+        for y, row in enumerate(field)
+        for x, cell in enumerate(row)
+        if cell == "@"
+    ]
+    start = starts[0] if starts else (0, 0)
+
+    x, y = start
+    field[y][x] = "."  # на карті лишається підлога
+    return field, start
+
+
+def save_result(path, **stats):
+    """Дописує рядок виду key=value;key=value у текстовий файл результатів."""
+    record = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), **stats}
+    line = ";".join(f"{key}={value}" for key, value in record.items())
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def load_records(path):
+    """Читає файл результатів у список словників."""
+    if not os.path.exists(path):
+        return []
+    with open(path, "r", encoding="utf-8") as f:
+        lines = [line.strip() for line in f if line.strip()]
+    return [dict(part.split("=", 1) for part in line.split(";")) for line in lines]
+
+
+def show_top(records, count=3):
+    """Друкує найкращі перемоги за балами."""
+    wins = [rec for rec in records if rec.get("result") == "win"]
+    wins.sort(key=lambda rec: int(rec.get("score", 0)), reverse=True)
+    if not wins:
+        print("Рекордів ще немає.")
+        return
+
+    best, *others = wins[:count]
+    print(f"Рекорд: {best['score']} балів за {best['steps']} кроків ({best['date']})")
+    for place, rec in enumerate(others, start=2):
+        print(f"  {place}. {rec['score']} балів за {rec['steps']} кроків ({rec['date']})")
+
+
+def notify(*messages):
+    """Показує повідомлення і чекає Enter."""
+    print(*messages, sep="\n")
+    input("(Натисни Enter)")
+
 
 def main():
     global TOTAL_STEPS
-    
-    # Демонстрація базових типів (float, bool, NoneType)
-    score_multiplier = 1.5 
-    is_playing = True
-    has_key = False
-    last_action = None 
-    
-    # Стан гри (Рівень із txt-файла + Стан гри як дані)
-    board = []
-    player_x, player_y = 0, 0
 
-    # Завантажуємо рівень з файлу
+    is_playing = True
+    outcome = None       # None, "win" або "lose"
+    last_action = None
+    score = 0
+
     try:
-        with open("level1.txt", "r", encoding="utf-8") as f:
-            for y, line in enumerate(f.readlines()):
-                row = list(line.strip())
-                # Знаходимо стартову позицію гравця
-                if "@" in row:
-                    player_x = row.index("@")
-                    player_y = y
-                    row[player_x] = "." # Затираємо гравця на самій карті звичайною підлогою
-                board.append(row)
+        board, player_pos = load_level(LEVEL_FILE)
     except FileNotFoundError:
-        print("Помилка: Файл level1.txt не знайдено!")
+        print(f"Помилка: файл {LEVEL_FILE} не знайдено!")
         return
 
-    # 1. Вкладена функція (Функції)
+    collected = set()            # назви зібраних предметів
+    visited = {player_pos}       # унікальні клітинки, де побував гравець
+
     def print_board():
-        # Очищення консолі перед кожним кадром
-        os.system('cls' if os.name == 'nt' else 'clear')
-        print(f"--- Кроків: {TOTAL_STEPS} | Ключ: {'Є' if has_key else 'Немає'} ---")
-        
-        # Демонстрація функцій len(), циклів for та генератора range
-        for y in range(len(board)):
-            row_str = ""
-            for x in range(len(board[y])):
-                if x == player_x and y == player_y:
-                    row_str += TILES_CONSOLE["@"]
-                else:
-                    cell = board[y][x]
-                    row_str += TILES_CONSOLE.get(cell, "??")
-            print(row_str)
+        os.system("cls" if os.name == "nt" else "clear")
 
-    # 2. Функція з positional-only параметром '/' 
+        keys_left = sum(row.count("K") for row in board)
+        labels = ("Кроків", "Клітинок", "Бали", "Ключів на карті", "Хід")
+        values = (TOTAL_STEPS, len(visited), score, keys_left, last_action or "-")
+        print(" | ".join(f"{label}: {value}" for label, value in zip(labels, values)))
+
+        for y, row in enumerate(board):
+            print("".join(
+                TILES_CONSOLE["@"] if (x, y) == player_pos else TILES_CONSOLE.get(cell, "??")
+                for x, cell in enumerate(row)
+            ))
+
     def get_input(prompt_msg: str, /) -> str:
-
         while True:
             move = input(prompt_msg).upper()
 
-            if move == "W" or move == "A" or move == "S" or move == "D" or move == "Q":
+            if move in DIRECTIONS or move == "Q":
                 return move
-            else:
-                print("Помилка! Тільки W, A, S, D або Q.")
+            print("Помилка! Тільки W, A, S, D або Q.")
 
-                continue 
-
-    # 3. Функція з необов'язковим параметром keyword arg 
-    def try_move(dx: int, dy: int, step_size: int = 1) -> None:
-        # Демонстрація nonlocal (Область видимості)
-        nonlocal player_x, player_y, has_key, is_playing 
+    def try_move(direction: tuple, step_size: int = 1) -> None:
+        nonlocal player_pos, outcome, is_playing, score
         global TOTAL_STEPS
-        
-        # Демонстрація lambda 
+
+        dx, dy = direction
+        x, y = player_pos
+
         calc_pos = lambda p, d, s: p + d * s
-        
-        new_x = calc_pos(player_x, dx, step_size)
-        new_y = calc_pos(player_y, dy, step_size)
-        
+        new_x = calc_pos(x, dx, step_size)
+        new_y = calc_pos(y, dy, step_size)
+
+        # Вихід за межі поля
         if not (0 <= new_y < len(board) and 0 <= new_x < len(board[0])):
             return
-            
+
         cell = board[new_y][new_x]
-        
+        tile = TILES.get(cell, UNKNOWN_TILE)
 
-        if cell == "#":
-            return # Уперлися в стіну
-        elif cell == "D":
-            if has_key:
-                board[new_y][new_x] = "." # Відкриваємо двері
-            else:
-                input("Двері зачинено! Знайди ключ 'K'. (Натисни Enter)")
+        if tile.get("needs_key"):
+            if "ключ" not in collected:
+                notify("Двері зачинено! Знайди ключ 'K'.")
                 return
-                
-        # Робимо крок
-        player_x, player_y = new_x, new_y
+            board[new_y][new_x] = "."  # відчиняємо двері
+        elif not tile["walkable"]:
+            return
+
+        player_pos = (new_x, new_y)
+        visited.add(player_pos)
         TOTAL_STEPS += 1
-        
-        # Перевірка клітинки ПІСЛЯ кроку (виграш/програш/приз)
-        current = board[player_y][player_x]
-        if current == "K":
-            has_key = True
-            board[player_y][player_x] = "."
-            input("Ти підібрав ключ! (Натисни Enter)")
-        elif current == "E":
-            # Демонстрація вбудованої функції int()
-            print(f"Перемога! Твої бали: {int(TOTAL_STEPS * score_multiplier)}")
-            is_playing = False
-        elif current == "X":
-            print("Пастка! Ти програв 💀")
+        score += tile["points"]
+
+        if tile.get("pickup"):
+            collected.add(tile["name"])
+            board[new_y][new_x] = "."
+            notify(f"Ти підібрав {tile['name']}! +{tile['points']} балів")
+
+        outcome = tile.get("finish")
+        if outcome:
             is_playing = False
 
-    # ІГРОВИЙ ЦИКЛ 
+    # Ігровий цикл
     while is_playing:
         print_board()
         action = get_input("Куди йдемо? (W/A/S/D) або Q: ")
-        
-        if action == "W": try_move(0, -1)
-        elif action == "S": try_move(0, 1)
-        elif action == "A": try_move(-1, 0)
-        elif action == "D": try_move(1, 0)
-        elif action == "Q":
+        last_action = action
+
+        if action == "Q":
             print("Вихід з гри...")
-
-            break 
+            break
+        try_move(DIRECTIONS[action])
     else:
+        print_board()
+        print(END_MESSAGES.get(outcome, "Гру завершено."))
+        save_result(RESULTS_FILE, result=outcome, steps=TOTAL_STEPS, score=score)
+        show_top(load_records(RESULTS_FILE))
 
-        print("Ігровий цикл завершено.")
-        
-    # Демонстрація функції sum
-    empty_cells = sum(row.count(".") for row in board)
-    print(f"На карті залишилось вільних клітинок підлоги: {empty_cells}")
 
-# Точка входу
 if __name__ == "__main__":
     main()
