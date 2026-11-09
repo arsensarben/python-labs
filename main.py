@@ -27,20 +27,60 @@ END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Пастка! Ти п�
 TOTAL_STEPS = 0  # лічильник кроків (демонстрація global)
 
 
-def load_level(path):
-    """Читає рівень з файлу. Повертає матрицю field[y][x] і старт гравця (x, y)."""
-    with open(path, "r", encoding="utf-8") as f:
-        lines = [line.strip() for line in f.read().splitlines() if line.strip()]
-
-    field = [list(line) for line in lines]
-    starts = [
+def find_cells(field, symbol):
+    """Повертає список координат (x, y) усіх клітинок із символом symbol."""
+    return [
         (x, y)
         for y, row in enumerate(field)
         for x, cell in enumerate(row)
-        if cell == "@"
+        if cell == symbol
     ]
-    start = starts[0] if starts else (0, 0)
 
+
+def validate_level(field):
+    """Перевіряє розмітку рівня. Повертає список знайдених помилок."""
+    if not field:
+        return ["рівень порожній"]
+
+    errors = []
+
+    width = len(field[0])
+    if any(len(row) != width for row in field):
+        errors.append("рядки різної довжини (поле не прямокутне)")
+
+    # Усі символи мають бути відомі
+    known = set(TILES) | {"@"}
+    unknown = {cell for row in field for cell in row} - known
+    if unknown:
+        errors.append(f"невідомі символи: {', '.join(sorted(unknown))}")
+
+    # Периметр має складатися зі стін
+    border = field[0] + field[-1] + [row[0] for row in field] + [row[-1] for row in field]
+    if any(cell != "#" for cell in border):
+        errors.append("периметр має бути з одних стін")
+
+    if len(find_cells(field, "@")) != 1:
+        errors.append("має бути рівно один гравець '@'")
+    if not find_cells(field, "E"):
+        errors.append("немає виходу 'E'")
+    if find_cells(field, "D") and not find_cells(field, "K"):
+        errors.append("є двері 'D', але немає жодного ключа 'K'")
+
+    return errors
+
+
+def load_level(path):
+    """Читає рівень з файлу. Повертає матрицю field[y][x] і старт гравця (x, y)."""
+    with open(path, "r", encoding="utf-8-sig") as f:  # utf-8-sig ігнорує BOM від Блокнота
+        lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+
+    field = [list(line) for line in lines]
+
+    errors = validate_level(field)
+    if errors:
+        raise ValueError(f"{path}: " + "; ".join(errors))
+
+    start = find_cells(field, "@")[0]
     x, y = start
     field[y][x] = "."  # на карті лишається підлога
     return field, start
@@ -94,9 +134,14 @@ def main():
     level_index = 0      # номер поточного рівня в LEVEL_FILES
 
     try:
+        for path in LEVEL_FILES:        # перевіряємо всі рівні ще до старту
+            load_level(path)
         board, player_pos = load_level(LEVEL_FILES[level_index])
     except FileNotFoundError as error:
         print(f"Помилка: не знайдено файл рівня ({error.filename})!")
+        return
+    except ValueError as error:
+        print(f"Помилка рівня: {error}")
         return
 
     collected = set()            # назви зібраних предметів
