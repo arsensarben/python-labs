@@ -133,9 +133,19 @@ class Maze:
         self.height = len(grid)
         self.width = len(grid[0])
 
-    def in_bounds(self, pos):
+    def __contains__(self, pos):
+        """Дозволяє перевіряти межі поля через `pos in maze`."""
         x, y = pos
         return 0 <= y < self.height and 0 <= x < self.width
+
+    def __len__(self):
+        """Загальна кількість клітинок поля: `len(maze)`."""
+        return self.width * self.height
+
+    @classmethod
+    def from_file(cls, path):
+        """Завантажує рівень з файлу через `Maze.from_file(path)`."""
+        return load_maze(path)
 
     def get_tile(self, pos):
         x, y = pos
@@ -155,14 +165,17 @@ class Maze:
         ]
 
     def reachable(self, start, doors_open):
-        """BFS: множина клітинок, досяжних зі start."""
+        """Пошук у ширину (BFS): множина клітинок, досяжних зі start.
+
+        doors_open=False перевіряє шлях при зачинених дверях, True — при відчинених.
+        """
         visited = {start}
         queue = deque([start])
         while queue:
             x, y = queue.popleft()
             for dx, dy in DIRECTIONS.values():
                 nxt = (x + dx, y + dy)
-                if nxt in visited or not self.in_bounds(nxt):
+                if nxt in visited or nxt not in self:
                     continue
                 if self.get_tile(nxt).passable_for_search(doors_open):
                     visited.add(nxt)
@@ -170,7 +183,7 @@ class Maze:
         return visited
 
     def check_reachability(self):
-        """Перевіряє, що ключі й вихід досяжні. Повертає список помилок."""
+        """Перевіряє, що ключі й вихід досяжні без заходження на пастки."""
         errors = []
         keys = self.find(Key)
         without_doors = self.reachable(self.start, doors_open=False)
@@ -263,10 +276,20 @@ class Player:
     def __init__(self, name, pos=(0, 0)):
         self.name = name
         self.pos = pos
-        self.inventory = set()
+        self.__inventory = set()  # __private (name mangling): захист від прямої зміни ззовні
         self.visited = {pos}
-        self.score = 0
+        self._score = 0           # _protected: керуємо через @property score
         self.steps = 0
+
+    @property
+    def score(self):
+        return self._score
+
+    @score.setter
+    def score(self, value):
+        if value < 0:
+            raise ValueError("бали не можуть бути від'ємними")
+        self._score = value
 
     def move_to(self, pos):
         self.pos = pos
@@ -274,22 +297,22 @@ class Player:
         self.steps += 1
 
     def collect(self, item):
-        self.inventory.add(item)
+        self.__inventory.add(item)
 
     def has(self, item):
-        return item in self.inventory
+        return item in self.__inventory
 
     def start_level(self, pos):
         """Новий рівень: інвентар і відвідані клітинки скидаються, бали й кроки — ні."""
         self.pos = pos
-        self.inventory.clear()
+        self.__inventory.clear()
         self.visited = {pos}
 
     def __str__(self):
-        return f"{self.name}: {self.score} балів, {self.steps} кроків"
+        return f"{self.name}: {self._score} балів, {self.steps} кроків"
 
     def __repr__(self):
-        return f"Player(name={self.name!r}, pos={self.pos}, score={self.score})"
+        return f"Player(name={self.name!r}, pos={self.pos}, score={self._score})"
 
 
 # ===================== Гра (движок) =====================
@@ -306,10 +329,12 @@ class Game:
         self._load_level()
 
     def _load_level(self):
-        self.maze = load_maze(self.level_files[self.level_index])
+        self.maze = Maze.from_file(self.level_files[self.level_index])
         self.player.start_level(self.maze.start)
 
+    @property
     def is_over(self):
+        """Чи завершилась гра (обчислювана властивість, не потребує дужок)."""
         return self.outcome is not None
 
     def move(self, direction):
@@ -318,7 +343,7 @@ class Game:
         x, y = self.player.pos
         new_pos = (x + dx, y + dy)
 
-        if not self.maze.in_bounds(new_pos):
+        if new_pos not in self.maze:
             return []
 
         tile = self.maze.get_tile(new_pos)
@@ -540,9 +565,10 @@ def main():
     setup_console()
     ui = ConsoleRenderer()
 
+    # Перевіряємо всі рівні до старту; об'єкт Maze тут не потрібен, тому `_`
     try:
-        for path in LEVEL_FILES:  # перевіряємо всі рівні ще до старту
-            load_maze(path)
+        for path in LEVEL_FILES:
+            _ = Maze.from_file(path)
     except FileNotFoundError as error:
         ui.show_text(f"Помилка: не знайдено файл рівня ({error.filename})!")
         return
@@ -565,7 +591,7 @@ def main():
 
     # Ігровий цикл
     last_action = None
-    while not game.is_over():
+    while not game.is_over:
         ui.draw(game, last_action)
         action = ui.ask_action()
         last_action = action
