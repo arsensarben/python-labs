@@ -33,6 +33,12 @@ COLORS = {
     "ice_shine": (210, 244, 255),
     "torch": (255, 165, 55),
     "freeze": (110, 225, 255),
+    "stalker": (175, 72, 230),
+    "stalker_eye": (255, 78, 115),
+    "minotaur": (212, 72, 56),
+    "minotaur_horn": (242, 220, 178),
+    "enemy_frozen": (120, 212, 255),
+    "enemy_frozen_edge": (225, 248, 255),
     "text": (235, 240, 248),
     "muted": (195, 206, 225),
     "notice_bg": (45, 72, 110),
@@ -187,6 +193,83 @@ class PygameRenderer:
         pygame.draw.circle(self.screen, COLORS["bg"], (cx - eye_dx, cy - eye_dy), eye_r)
         pygame.draw.circle(self.screen, COLORS["bg"], (cx + eye_dx, cy - eye_dy), eye_r)
 
+    def _draw_enemy(self, enemy, rect, frozen=False):
+        """Малює ворога (Переслідувача або Мінотавра), з крижаним відтінком під заморозкою."""
+        cx, cy = rect.center
+        r = max(6, self.tile_size // 3)
+        edge_color = COLORS["enemy_frozen_edge"]
+
+        if enemy.symbol == "S":
+            hood = COLORS["enemy_frozen"] if frozen else (38, 42, 64)
+            hood_edge = edge_color if frozen else (165, 95, 245)
+            band = edge_color if frozen else (220, 62, 78)
+            eye_color = (240, 250, 255) if frozen else (255, 95, 130)
+
+            # Капюшон ніндзя/сталкера
+            pygame.draw.circle(self.screen, hood, (cx, cy + 1), r)
+            pygame.draw.circle(self.screen, hood_edge, (cx, cy + 1), r, 2)
+
+            # Червона пов'язка на лобі з хвостиком збоку
+            band_y = cy - r // 3
+            pygame.draw.rect(
+                self.screen,
+                band,
+                (cx - r + 2, band_y - 2, r * 2 - 4, max(3, r // 4)),
+                border_radius=2,
+            )
+            pygame.draw.polygon(
+                self.screen,
+                band,
+                [
+                    (cx + r - 2, band_y - 1),
+                    (cx + r + max(4, r // 3), band_y - 4),
+                    (cx + r + max(3, r // 4), band_y + 3),
+                ],
+            )
+
+            # Темний проріз маски та два вузьких ока всередині
+            slit = pygame.Rect(cx - r + 4, cy - 2, (r - 4) * 2, max(5, r // 2))
+            pygame.draw.rect(self.screen, (16, 18, 28), slit, border_radius=3)
+            eye_dx = max(3, r // 3)
+            eye_r = max(2, r // 6)
+            pygame.draw.circle(self.screen, eye_color, (cx - eye_dx, slit.centery), eye_r)
+            pygame.draw.circle(self.screen, eye_color, (cx + eye_dx, slit.centery), eye_r)
+        else:
+            body = COLORS["enemy_frozen"] if frozen else COLORS["minotaur"]
+            horn = edge_color if frozen else COLORS["minotaur_horn"]
+            # Роги мінотавра
+            pygame.draw.polygon(self.screen, horn, [
+                (cx - r // 2, cy - r // 2),
+                (cx - r - 2, cy - r - 2),
+                (cx - r + 2, cy - r // 5),
+            ])
+            pygame.draw.polygon(self.screen, horn, [
+                (cx + r // 2, cy - r // 2),
+                (cx + r + 2, cy - r - 2),
+                (cx + r - 2, cy - r // 5),
+            ])
+            pygame.draw.circle(self.screen, body, (cx, cy + 1), r)
+            pygame.draw.circle(self.screen, edge_color if frozen else (255, 168, 140), (cx, cy + 1), r, 2)
+            eye_dx = max(3, r // 3)
+            charging = getattr(enemy, "charge_dir", None) is not None and not frozen
+            eye_color = (255, 80, 60) if charging else (255, 245, 225)
+            pygame.draw.circle(self.screen, eye_color, (cx - eye_dx, cy - 1), max(2, r // 5))
+            pygame.draw.circle(self.screen, eye_color, (cx + eye_dx, cy - 1), max(2, r // 5))
+            ring_color = edge_color if frozen else COLORS["key"]
+            pygame.draw.circle(self.screen, ring_color, (cx, cy + r // 2), max(2, r // 4), 2)
+
+            if getattr(enemy, "stun_ticks", 0) > 0 and not frozen:
+                # 3 жовті іскри/зірочки оглушення над головою Мінотавра
+                spark_y = cy - r - 2
+                for dx_off, dy_off in ((-6, 1), (0, -2), (6, 1)):
+                    pygame.draw.circle(self.screen, COLORS["key"], (cx + dx_off, spark_y + dy_off), 2)
+
+        if frozen:
+            # Крижана рамка навколо замороженого ворога
+            fr = r + 3
+            pts = [(cx, cy - fr), (cx + fr, cy), (cx, cy + fr), (cx - fr, cy)]
+            pygame.draw.polygon(self.screen, edge_color, pts, 1)
+
     def _draw_frame(self, game, notice=None):
         """Повне перемалювання вікна: HUD + видима частина карти + підказка/повідомлення."""
         width, height = self.screen.get_size()
@@ -216,6 +299,14 @@ class PygameRenderer:
                 if pos == player.pos:
                     player_rect = rect
 
+        frozen = game.freeze_ticks > 0
+        for enemy in game.maze.enemies:
+            if enemy.alive and enemy.pos in player.visited and player.can_see(enemy.pos):
+                ex = enemy.pos[0] * self.tile_size - cam_x
+                ey = HUD_HEIGHT + enemy.pos[1] * self.tile_size - cam_y
+                enemy_rect = pygame.Rect(ex, ey, self.tile_size, self.tile_size)
+                self._draw_enemy(enemy, enemy_rect, frozen=frozen)
+
         if player_rect is not None:
             self._draw_player(player_rect, torch_active=player.torch_ticks > 0)
         self.screen.set_clip(None)
@@ -226,20 +317,21 @@ class PygameRenderer:
 
         key_state = "Є" if player.has("ключ") else "-"
         explored_pct = len(player.visited) * 100 // len(game.maze)
+        alive_enemies = sum(1 for enemy in game.maze.enemies if enemy.alive)
         torches = player.count_item("факел")
         freezes = player.count_item("заморозка")
-        bag_info = f"Рюкзак({len(player.items)}/3): Ф:{torches} З:{freezes}"
+        bag_info = f"Ф:{torches} З:{freezes} ({len(player.items)}/3)"
         effects = []
         if player.torch_ticks > 0:
-            effects.append(f"Світло:{player.torch_ticks}")
+            effects.append(f"Світ:{player.torch_ticks}")
         if game.freeze_ticks > 0:
-            effects.append(f"Замор:{game.freeze_ticks}")
+            effects.append(f"Лід:{game.freeze_ticks}")
         fx_str = f"  |  {' '.join(effects)}" if effects else ""
 
         top_text = (
             f"{player.name}  |  Рів:{game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
             f"  |  Кроки:{player.steps}  |  Відкр:{explored_pct}%  |  Бали:{player.score}"
-            f"  |  Ключ:{key_state}  |  {bag_info}{fx_str}"
+            f"  |  Ключ:{key_state}  |  Вороги:{alive_enemies}  |  {bag_info}{fx_str}"
         )
         hud_surf = self.font.render(top_text, True, COLORS["text"])
         self.screen.blit(hud_surf, (PADDING, (HUD_HEIGHT - hud_surf.get_height()) // 2))
@@ -255,7 +347,7 @@ class PygameRenderer:
             msg_surf = self.font.render(notice, True, COLORS["text"])
             self.screen.blit(msg_surf, (banner.x + 12, banner.y + (banner.height - msg_surf.get_height()) // 2))
         else:
-            hint = "WASD/Стрілки — хід  |  1/F — факел  |  2/Z — заморозка  |  P/L — сейв  |  C — експорт  |  M — консоль  |  Q — вихід"
+            hint = "WASD/Стрілки — хід  |  Пробіл — чекати  |  1/F — факел  |  2/Z — заморозка  |  P/L — сейв  |  C — експорт  |  M — консоль  |  Q — вихід"
             hint_surf = self.font_small.render(hint, True, COLORS["muted"])
             self.screen.blit(hint_surf, ((width - hint_surf.get_width()) // 2, footer_y + (FOOTER_HEIGHT - hint_surf.get_height()) // 2))
 
@@ -296,6 +388,12 @@ class PygameRenderer:
                     notice = game.use_item("факел")
                 elif event.key in (pygame.K_2, pygame.K_z):
                     notice = game.use_item("заморозка")
+                elif event.key == pygame.K_SPACE:
+                    messages = game.wait()
+                    if messages:
+                        notice = " | ".join(messages)
+                    if game.is_over:
+                        return "over"
                 elif event.key in KEY_TO_ACTION:
                     action = KEY_TO_ACTION[event.key]
                     level_before = game.level_index
@@ -321,7 +419,8 @@ class PygameRenderer:
         self.screen.blit(overlay, (0, 0))
 
         is_win = game.outcome == "win"
-        title_text = "ПЕРЕМОГА!" if is_win else "ПАСТКА! ТИ ПРОГРАВ"
+        lose_reason = getattr(game, "lose_reason", None)
+        title_text = "ПЕРЕМОГА!" if is_win else (lose_reason.upper() if lose_reason else "ПАСТКА! ТИ ПРОГРАВ")
         title_color = COLORS["exit"] if is_win else COLORS["trap"]
 
         lines = [

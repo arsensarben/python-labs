@@ -11,6 +11,10 @@ TORCH_VISION_RADIUS = 7
 TORCH_DURATION = 15
 FREEZE_DURATION = 6
 MAX_INVENTORY = 3
+ENEMY_KILL_BONUS = 25
+ENEMY_MIN_SPAWN_DIST = 10
+ENEMY_REST_INTERVAL = 4
+MINOTAUR_STUN_TURNS = 2
 LEVELS_DIR = "levels"
 STORY_LEVELS = {
     0: os.path.join(LEVELS_DIR, "level_01_intro.txt"),
@@ -123,6 +127,7 @@ class Trap(Tile):
 
     def on_enter(self, game, pos):
         game.outcome = "lose"
+        game.lose_reason = "Пастка! Ти програв"
         return None
 
     def passable_for_search(self, doors_open):
@@ -222,17 +227,167 @@ TILE_TYPES = {
 }
 
 
+# ===================== Вороги =====================
+
+class Enemy:
+    """Базовий ворог у лабіринті. Підкласи визначають алгоритм пошуку шляху."""
+
+    symbol = "?"
+    name = "ворог"
+    view = "👾"
+    steps_per_turn = 1
+
+    def __init__(self, pos):
+        self.pos = pos
+        self.home_pos = pos
+        self.alive = True
+        self.chase_ticks = 0
+        self.stun_ticks = 0
+        self.charge_dir = None
+
+    def is_aggro(self, player):
+        """Ворог бачить гравця лише тоді, коли сам перебуває в зоні видимості (поза туманом війни)."""
+        return player.can_see(self.pos)
+
+    def _wander_step(self, maze, occupied):
+        """Випадковий безпечний крок поблизу точки спавну, поки гравець далеко."""
+        cx, cy = self.pos
+        candidates = []
+        for dx, dy in DIRECTIONS.values():
+            nxt = (cx + dx, cy + dy)
+            if nxt not in maze or nxt in occupied:
+                continue
+            if maze.get_tile(nxt).symbol in ("#", "D", "X", "~", "="):
+                continue
+            if abs(nxt[0] - self.home_pos[0]) + abs(nxt[1] - self.home_pos[1]) <= 4:
+                candidates.append(nxt)
+        return random.choice(candidates) if candidates else None
+
+    def can_step_on(self, maze, pos, occupied):
+        """Чи може ворог зайти у клітинку (стіни, двері й інші живі вороги блокують)."""
+        if pos not in maze or pos in occupied:
+            return False
+        return maze.get_tile(pos).symbol not in ("#", "D")
+
+    def _bfs_next_step(self, maze, target_pos, occupied, blocked_symbols):
+        """Повертає перший крок найкоротшого шляху BFS до target_pos, оминаючи blocked_symbols."""
+        if self.pos == target_pos:
+            return None
+
+        queue = deque([self.pos])
+        parent = {self.pos: None}
+        found = False
+
+        while queue:
+            cur = queue.popleft()
+            if cur == target_pos:
+                found = True
+                break
+            cx, cy = cur
+            for dx, dy in DIRECTIONS.values():
+                nxt = (cx + dx, cy + dy)
+                if nxt in parent or nxt not in maze:
+                    continue
+                if nxt != target_pos and nxt in occupied:
+                    continue
+                if maze.get_tile(nxt).symbol in blocked_symbols:
+                    continue
+                parent[nxt] = cur
+                queue.append(nxt)
+
+        if not found:
+            return None
+
+        step = target_pos
+        while parent[step] != self.pos:
+            step = parent[step]
+        return step
+
+    def choose_step(self, maze, target_pos, occupied, in_sight=True):
+        """Повертає наступну клітинку (x, y) або None, якщо кроку немає."""
+        return None
+
+    def __str__(self):
+        return self.view
+
+    def __repr__(self):
+        return f"{type(self).__name__}(pos={self.pos}, alive={self.alive})"
+
+
+class Stalker(Enemy):
+    """Переслідувач (S): шукає найкоротший безпечний шлях до гравця через BFS (обходить X)."""
+
+    symbol = "S"
+    name = "переслідувач"
+    view = "🥷"
+    steps_per_turn = 1
+
+    def choose_step(self, maze, target_pos, occupied, in_sight=True):
+        # У темряві поза оглядом гравця не лізе ще й на крихку підлогу (~) та лід (=)
+        blocked = {"#", "D", "X"} if in_sight else {"#", "D", "X", "~", "="}
+        return self._bfs_next_step(maze, target_pos, occupied, blocked)
+
+
+class Minotaur(Enemy):
+    """Мінотавр (M): у темряві та при наближенні йде 1 кроком, а по прямій лінії таранить (2 кроки) до удару об стіну."""
+
+    symbol = "M"
+    name = "мінотавр"
+    view = "🐂"
+    steps_per_turn = 1
+
+    def find_charge_dir(self, maze, target_pos):
+        """Якщо ціль на одній прямій без стін і дверей — повертає напрямок тарана."""
+        sx, sy = self.pos
+        tx, ty = target_pos
+        if (sx, sy) == (tx, ty) or (sx != tx and sy != ty):
+            return None
+        if abs(tx - sx) + abs(ty - sy) > TORCH_VISION_RADIUS:
+            return None
+        dx = 0 if sx == tx else (1 if tx > sx else -1)
+        dy = 0 if sy == ty else (1 if ty > sy else -1)
+        cx, cy = sx + dx, sy + dy
+        while (cx, cy) != (tx, ty):
+            if maze.get_tile((cx, cy)).symbol in ("#", "D"):
+                return None
+            cx += dx
+            cy += dy
+        return (dx, dy)
+
+    def choose_step(self, maze, target_pos, occupied, in_sight=True):
+        sx, sy = self.pos
+        tx, ty = target_pos
+        blocked = ("#", "D") if in_sight else ("#", "D", "X", "~", "=")
+
+        for cand in (
+            (sx + (1 if tx > sx else -1), sy) if tx != sx else None,
+            (sx, sy + (1 if ty > sy else -1)) if ty != sy else None,
+        ):
+            if cand is not None and cand in maze and cand not in occupied:
+                if maze.get_tile(cand).symbol not in blocked:
+                    return cand
+
+        if not in_sight:
+            return self._bfs_next_step(maze, target_pos, occupied, {"#", "D", "X", "~", "="})
+
+        return None
+
+
+ENEMY_CLASSES = {cls.symbol: cls for cls in (Stalker, Minotaur)}
+
+
 # ===================== Лабіринт =====================
 
 class Maze:
     """Поле рівня: матриця об'єктів Tile, доступ grid[y][x]."""
 
-    def __init__(self, grid, start, raw_field=None):
+    def __init__(self, grid, start, raw_field=None, enemies=None):
         self.grid = grid
         self.start = start
         self.height = len(grid)
         self.width = len(grid[0])
         self.raw_field = raw_field  # початкова символьна матриця для експорту рівня у .txt
+        self.enemies = list(enemies) if enemies else []
 
     def __contains__(self, pos):
         """Дозволяє перевіряти межі поля через `pos in maze`."""
@@ -248,13 +403,27 @@ class Maze:
         """Завантажує рівень з файлу через `Maze.from_file(path)`."""
         return load_maze(path)
 
+    @staticmethod
+    def enemy_plan_for_level(level_num):
+        """Склад ворогів залежно від номера рівня (1 — без ворогів, 2..10 — за наростанням)."""
+        if level_num <= 1:
+            return ()
+        if level_num <= 3:
+            return ("M",)
+        if level_num <= 6:
+            return ("S",)
+        if level_num <= 9:
+            return ("S", "M")
+        return ("S", "M", "M")
+
     @classmethod
     def generate(cls, level_num):
         """Генерує великий прохідний рівень під номером level_num (1..10)."""
         width = 21 + round((level_num - 1) * 7 / 9) * 2   # від 21 до 35 (непарне для DFS)
         height = 13 + round((level_num - 1) * 4 / 9) * 2  # від 13 до 21
         traps = 2 + level_num
-        field = generate_level_field(width, height, traps)
+        enemy_symbols = cls.enemy_plan_for_level(level_num)
+        field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols)
         return build_maze_from_field(field, f"generated-{level_num}")
 
     def get_tile(self, pos):
@@ -336,7 +505,7 @@ def validate_layout(field):
     if any(len(row) != width for row in field):
         errors.append("рядки різної довжини (поле не прямокутне)")
 
-    known = set(TILE_TYPES) | {"@"}
+    known = set(TILE_TYPES) | {"@"} | set(ENEMY_CLASSES)
     unknown = {cell for row in field for cell in row} - known
     if unknown:
         errors.append(f"невідомі символи: {', '.join(sorted(unknown))}")
@@ -362,12 +531,19 @@ def build_maze_from_field(field, source_name):
         raise ValueError(f"{source_name}: " + "; ".join(errors))
 
     start = find_cells(field, "@")[0]
+    enemies = [
+        ENEMY_CLASSES[cell]((x, y))
+        for y, row in enumerate(field)
+        for x, cell in enumerate(row)
+        if cell in ENEMY_CLASSES
+    ]
     grid = [
-        [TILE_TYPES["." if cell == "@" else cell]() for cell in row]  # під гравцем — підлога
+        # Під гравцем та початковими точками ворогів лежить звичайна підлога
+        [TILE_TYPES["." if (cell == "@" or cell in ENEMY_CLASSES) else cell]() for cell in row]
         for row in field
     ]
     raw_copy = [row[:] for row in field]
-    maze = Maze(grid, start, raw_field=raw_copy)
+    maze = Maze(grid, start, raw_field=raw_copy, enemies=enemies)
 
     errors = maze.check_reachability()
     if errors:
@@ -530,7 +706,7 @@ def _has_neighbor_hazard(field, x, y):
     return any(field[y + dy][x + dx] in ("X", "~") for dx, dy in DIRECTIONS.values())
 
 
-def generate_level_field(width, height, traps):
+def generate_level_field(width, height, traps, enemy_symbols=()):
     """Процедурно будує символьну матрицю лабіринту (Growing Tree + короткі петлі + двері посеред карти)."""
     field = [["#"] * width for _ in range(height)]
     start = (1, 1)
@@ -657,6 +833,62 @@ def generate_level_field(width, height, traps):
             px, py = leftover.pop()
             field[py][px] = symbol
 
+    # 8. Розставляємо ворогів на безпечній відстані від старту (>= ENEMY_MIN_SPAWN_DIST)
+    if enemy_symbols:
+        _, safe_parent = _bfs_field_distances(field, start, {"#", "D", "X", "~", "="})
+        route_cells = set()
+        for target in [key_pos] + [
+            (door_pos[0] + dx, door_pos[1] + dy)
+            for dx, dy in DIRECTIONS.values()
+        ]:
+            cur = target
+            while cur is not None and cur in safe_parent:
+                route_cells.add(cur)
+                cur = safe_parent[cur]
+
+        near_route = set(route_cells)
+        for rx, ry in route_cells:
+            for dx, dy in DIRECTIONS.values():
+                near_route.add((rx + dx, ry + dy))
+
+        free_far_a = [
+            pos for pos in side_a
+            if field[pos[1]][pos[0]] == "."
+            and abs(pos[0] - start[0]) + abs(pos[1] - start[1]) >= ENEMY_MIN_SPAWN_DIST
+        ]
+        route_far_a = [pos for pos in free_far_a if pos in near_route]
+        free_far_all = [
+            (x, y)
+            for y in range(1, height - 1)
+            for x in range(1, width - 1)
+            if field[y][x] == "."
+            and abs(x - start[0]) + abs(y - start[1]) >= ENEMY_MIN_SPAWN_DIST
+        ]
+        random.shuffle(route_far_a)
+        random.shuffle(free_far_a)
+        random.shuffle(free_far_all)
+
+        for idx, enemy_sym in enumerate(enemy_symbols):
+            if idx == 0:
+                pool = route_far_a or free_far_a or free_far_all
+            else:
+                pool = free_far_all
+            chosen = next((p for p in pool if field[p[1]][p[0]] == "."), None)
+            if chosen is None:
+                fallback = sorted(
+                    [
+                        (x, y)
+                        for y in range(1, height - 1)
+                        for x in range(1, width - 1)
+                        if field[y][x] == "."
+                    ],
+                    key=lambda p: abs(p[0] - start[0]) + abs(p[1] - start[1]),
+                    reverse=True,
+                )
+                chosen = fallback[0] if fallback else None
+            if chosen is not None:
+                field[chosen[1]][chosen[0]] = enemy_sym
+
     return field
 
 
@@ -773,6 +1005,7 @@ class Game:
         self.total_levels = 1 if custom_file else total_levels
         self.level_index = level_index
         self.outcome = None  # None, "win" або "lose"
+        self.lose_reason = None
         self.freeze_ticks = 0
         self.last_direction = (0, 0)
         self.maze = None
@@ -793,8 +1026,143 @@ class Game:
         """Чи завершилась гра (обчислювана властивість, не потребує дужок)."""
         return self.outcome is not None
 
+    def _active_enemy_at(self, pos):
+        """Повертає живого та активного (не замороженого й не оглушеного) ворога на клітинці pos."""
+        if self.freeze_ticks > 0:
+            return None
+        for enemy in self.maze.enemies:
+            if enemy.alive and enemy.pos == pos and getattr(enemy, "stun_ticks", 0) == 0:
+                return enemy
+        return None
+
+    def _advance_enemy_step(self, enemy, next_pos, occupied, other_occupied, messages):
+        """Виконує 1 крок ворога в next_pos: перевіряє гравця, лід і пастки. Повертає 'lose', 'dead' або 'moved'."""
+        dx = next_pos[0] - enemy.pos[0]
+        dy = next_pos[1] - enemy.pos[1]
+        occupied.discard(enemy.pos)
+        enemy.pos = next_pos
+        occupied.add(enemy.pos)
+
+        if enemy.pos == self.player.pos:
+            self.outcome = "lose"
+            self.lose_reason = f"Тебе наздогнав {enemy.name}!"
+            messages.append(self.lose_reason)
+            return "lose"
+
+        tile = self.maze.get_tile(enemy.pos)
+        # Лід змушує ворога проковзнути на 1 клітинку далі в тому ж напрямку
+        if tile.symbol == "=":
+            slide_pos = (enemy.pos[0] + dx, enemy.pos[1] + dy)
+            if enemy.can_step_on(self.maze, slide_pos, other_occupied):
+                occupied.discard(enemy.pos)
+                enemy.pos = slide_pos
+                occupied.add(enemy.pos)
+                if enemy.pos == self.player.pos:
+                    self.outcome = "lose"
+                    self.lose_reason = f"Тебе наздогнав {enemy.name}!"
+                    messages.append(self.lose_reason)
+                    return "lose"
+                tile = self.maze.get_tile(enemy.pos)
+
+        # Пастка (X) або крихка підлога (~) знищує ворога й очищує клітинку
+        if tile.symbol in ("X", "~"):
+            enemy.alive = False
+            enemy.charge_dir = None
+            occupied.discard(enemy.pos)
+            self.maze.set_tile(enemy.pos, Floor())
+            self.player.score += ENEMY_KILL_BONUS
+            verb = "провалився під крихку підлогу" if tile.symbol == "~" else "потрапив у пастку"
+            messages.append(f"{enemy.name.capitalize()} {verb}! +{ENEMY_KILL_BONUS} балів")
+            return "dead"
+
+        return "moved"
+
+    def _move_enemies(self, prev_player_pos=None):
+        """Хід усіх живих ворогів. Повертає список повідомлень."""
+        if prev_player_pos is None:
+            prev_player_pos = self.player.pos
+
+        messages = []
+        occupied = {enemy.pos for enemy in self.maze.enemies if enemy.alive}
+
+        for enemy in self.maze.enemies:
+            if not enemy.alive or self.is_over:
+                continue
+
+            if enemy.stun_ticks > 0:
+                enemy.stun_ticks -= 1
+                enemy.charge_dir = None
+                continue
+
+            other_occupied = occupied - {enemy.pos}
+
+            if not enemy.is_aggro(self.player):
+                # Якщо ворог зник у тумані війни — скидаємо погоню/таран і патрулюємо біля поточної позиції
+                if (
+                    enemy.chase_ticks > 0
+                    or enemy.charge_dir is not None
+                    or abs(enemy.pos[0] - enemy.home_pos[0]) + abs(enemy.pos[1] - enemy.home_pos[1]) > 4
+                ):
+                    enemy.home_pos = enemy.pos
+                enemy.chase_ticks = 0
+                enemy.charge_dir = None
+                next_pos = enemy._wander_step(self.maze, other_occupied)
+                if next_pos is not None:
+                    self._advance_enemy_step(enemy, next_pos, occupied, other_occupied, messages)
+                continue
+
+            if isinstance(enemy, Minotaur):
+                if enemy.charge_dir is None:
+                    enemy.charge_dir = (
+                        enemy.find_charge_dir(self.maze, self.player.pos)
+                        or enemy.find_charge_dir(self.maze, prev_player_pos)
+                    )
+                if enemy.charge_dir is not None:
+                    dx, dy = enemy.charge_dir
+                    for _ in range(2):
+                        if not enemy.alive or self.is_over or enemy.charge_dir is None:
+                            break
+                        next_pos = (enemy.pos[0] + dx, enemy.pos[1] + dy)
+                        if next_pos not in self.maze or self.maze.get_tile(next_pos).symbol in ("#", "D"):
+                            enemy.charge_dir = None
+                            enemy.stun_ticks = MINOTAUR_STUN_TURNS
+                            enemy.chase_ticks = 0
+                            if self.player.can_see(enemy.pos):
+                                messages.append("Мінотавр врізався у стіну й оглушений на 2 ходи!")
+                            break
+                        if next_pos in other_occupied:
+                            enemy.charge_dir = None
+                            break
+                        if self._advance_enemy_step(enemy, next_pos, occupied, other_occupied, messages) != "moved":
+                            break
+                    continue
+
+            enemy.chase_ticks += 1
+            if enemy.chase_ticks % ENEMY_REST_INTERVAL == 0:
+                continue
+
+            in_sight = self.player.can_see(enemy.pos)
+            next_pos = enemy.choose_step(self.maze, self.player.pos, other_occupied, in_sight=in_sight)
+            if next_pos is not None:
+                self._advance_enemy_step(enemy, next_pos, occupied, other_occupied, messages)
+
+        return messages
+
+    def _finish_turn(self, messages, prev_player_pos=None):
+        """Завершує хід: рухає ворогів (якщо немає заморозки), зменшує таймери ефектів."""
+        if self.freeze_ticks > 0:
+            self.freeze_ticks -= 1
+        else:
+            messages.extend(self._move_enemies(prev_player_pos))
+
+        self.player.tick_effects()
+        self.player.reveal_around(self.maze)
+
     def move(self, direction):
         """Один хід гравця. Повертає список повідомлень."""
+        if self.is_over:
+            return []
+
         dx, dy = direction
         self.last_direction = direction
         x, y = self.player.pos
@@ -808,17 +1176,52 @@ class Game:
             message = tile.blocked_message()
             return [message] if message else []
 
+        level_before = self.level_index
+        prev_pos = self.player.pos
         self.player.move_to(new_pos)
         self.player.score += tile.points
+
+        messages = []
+        hit_enemy = self._active_enemy_at(new_pos)
+        if hit_enemy:
+            self.outcome = "lose"
+            self.lose_reason = f"Тебе наздогнав {hit_enemy.name}!"
+            self.player.reveal_around(self.maze)
+            return [self.lose_reason]
+
         message = tile.on_enter(self, new_pos)
+        if message:
+            messages.append(message)
 
-        # Після кроку зменшуємо час дії активних ефектів і оновлюємо туман війни
-        self.player.tick_effects()
-        if self.freeze_ticks > 0:
-            self.freeze_ticks -= 1
-        self.player.reveal_around(self.maze)
+        if self.is_over or self.level_index != level_before:
+            if self.level_index == level_before:
+                self.player.reveal_around(self.maze)
+            return messages
 
-        return [message] if message else []
+        # На випадок, якщо гравця занесло на льоді чи телепортом на активного ворога
+        slid_enemy = self._active_enemy_at(self.player.pos)
+        if slid_enemy:
+            self.outcome = "lose"
+            self.lose_reason = f"Тебе наздогнав {slid_enemy.name}!"
+            self.player.reveal_around(self.maze)
+            return messages + [self.lose_reason]
+
+        self._finish_turn(messages, prev_pos)
+        return messages
+
+    def wait(self):
+        """Пропуск одного ходу (Пробіл / E): вороги роблять крок, час заморозки/факела спливає."""
+        if self.is_over:
+            return []
+        self.player.steps += 1
+        messages = []
+        enemy = self._active_enemy_at(self.player.pos)
+        if enemy:
+            self.outcome = "lose"
+            self.lose_reason = f"Тебе наздогнав {enemy.name}!"
+            return [self.lose_reason]
+        self._finish_turn(messages)
+        return messages or ["Ти перечекав хід."]
 
     def use_item(self, item_name):
         """Застосовує активний предмет із рюкзака: 'факел' або 'заморозка'."""
@@ -890,11 +1293,23 @@ class Game:
         if not isinstance(player, Player) or not isinstance(maze, Maze):
             return f"Збереження для '{self.player.name}' не знайдено або пошкоджене."
 
+        if not hasattr(maze, "enemies"):
+            maze.enemies = []
+        for enemy in maze.enemies:
+            if not hasattr(enemy, "home_pos"):
+                enemy.home_pos = enemy.pos
+            if not hasattr(enemy, "chase_ticks"):
+                enemy.chase_ticks = 0
+            if not hasattr(enemy, "stun_ticks"):
+                enemy.stun_ticks = 0
+            if not hasattr(enemy, "charge_dir"):
+                enemy.charge_dir = None
         self.player, self.maze, self.level_index = player, maze, level_index
         self.custom_file = state.get("custom_file", self.custom_file)
         self.total_levels = state.get("total_levels", self.total_levels)
         self.freeze_ticks = state.get("freeze_ticks", 0)
         self.outcome = None
+        self.lose_reason = None
         return "Гру завантажено."
 
     def export_level(self, folder=LEVELS_DIR):
@@ -999,8 +1414,8 @@ class ConsoleRenderer:
     """Усе, що стосується консолі: малювання поля і ввід. Можна замінити на GUI."""
 
     PLAYER_VIEW = "😎"
-    END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Пастка! Ти програв 💀"}
-    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
+    END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Ти програв 💀"}
+    ACTIONS = set(DIRECTIONS) | {"E", "Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
 
     def draw(self, game, last_action=None):
         os.system("cls" if os.name == "nt" else "clear")
@@ -1016,12 +1431,14 @@ class ConsoleRenderer:
         if game.freeze_ticks > 0:
             effects.append(f"Лід:{game.freeze_ticks}")
 
-        labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Рюкзак", "Хід")
+        enemies_by_pos = {enemy.pos: enemy for enemy in game.maze.enemies if enemy.alive}
+        labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Вороги", "Рюкзак", "Хід")
         values = (
             f"{game.level_index + 1}/{game.total_levels}",
             player.steps,
             f"{explored_pct}%",
             player.score,
+            len(enemies_by_pos),
             bag_info + (f" [{' '.join(effects)}]" if effects else ""),
             last_action or "-",
         )
@@ -1034,9 +1451,12 @@ class ConsoleRenderer:
                 if pos == player.pos:
                     chars.append(self.PLAYER_VIEW)
                 elif player.can_see(pos):
-                    chars.append(str(tile))
+                    if pos in enemies_by_pos:
+                        chars.append(str(enemies_by_pos[pos]))
+                    else:
+                        chars.append(str(tile))
                 elif pos in player.visited:
-                    # Пам'ять карти за межами світла факела
+                    # Пам'ять карти за межами світла факела (ворогів у темряві не видно)
                     if tile.symbol in ("K", "D", "E", "X", "O", "T", "*"):
                         chars.append(str(tile))
                     elif tile.symbol == "#":
@@ -1049,10 +1469,10 @@ class ConsoleRenderer:
 
     def ask_action(self):
         while True:
-            action = input("Хід (W/A/S/D), 1/F — факел, 2/Z — заморозка, P/L — сейв, C — експорт, M — GUI, Q — вихід: ").strip().upper()
+            action = input("Хід (W/A/S/D), E — чекати, 1/F — факел, 2/Z — заморозка, P/L — сейв, C — експорт, M — GUI, Q — вихід: ").strip().upper()
             if action in self.ACTIONS:
                 return action
-            print("Помилка! Тільки W, A, S, D, 1/F, 2/Z, P, L, C, M або Q.")
+            print("Помилка! Тільки W, A, S, D, E, 1/F, 2/Z, P, L, C, M або Q.")
 
     def ask_mode(self):
         """Вибір інтерфейсу на старті: консоль або вікно Pygame."""
@@ -1094,7 +1514,10 @@ class ConsoleRenderer:
     def show_text(self, text):
         print(text)
 
-    def show_end(self, outcome):
+    def show_end(self, outcome, lose_reason=None):
+        if outcome == "lose" and lose_reason:
+            print(f"{lose_reason} 💀")
+            return
         print(self.END_MESSAGES.get(outcome, "Гру завершено."))
 
     def show_top(self, records, count=3):
@@ -1147,6 +1570,8 @@ def run_console_session(game, ui):
             messages = [game.use_item("факел")]
         elif action in ("2", "Z"):
             messages = [game.use_item("заморозка")]
+        elif action == "E":
+            messages = game.wait()
         else:
             level_before = game.level_index
             messages = game.move(DIRECTIONS[action])
@@ -1259,7 +1684,7 @@ def main(start_gui=False):
             gui_ui.show_end(game, records)
         else:
             ui.draw(game)
-            ui.show_end(game.outcome)
+            ui.show_end(game.outcome, game.lose_reason)
             ui.show_top(records)
 
     if gui_ui is not None:
