@@ -1,3 +1,5 @@
 results.txt
 progress.txt
 savegame.pkl
+__pycache__/
+*.pyc

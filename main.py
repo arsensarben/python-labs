@@ -479,7 +479,7 @@ class ConsoleRenderer:
 
     PLAYER_VIEW = "😎"
     END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Пастка! Ти програв 💀"}
-    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L"}
+    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L", "M"}
 
     def draw(self, game, last_action=None):
         os.system("cls" if os.name == "nt" else "clear")
@@ -504,10 +504,15 @@ class ConsoleRenderer:
 
     def ask_action(self):
         while True:
-            action = input("Куди йдемо? (W/A/S/D), P — зберегти, L — завантажити, Q — вихід: ").strip().upper()
+            action = input("Куди йдемо? (W/A/S/D), P — зберегти, L — завантажити, M — вікно GUI, Q — вихід: ").strip().upper()
             if action in self.ACTIONS:
                 return action
-            print("Помилка! Тільки W, A, S, D, P (зберегти), L (завантажити) або Q.")
+            print("Помилка! Тільки W, A, S, D, P, L, M (GUI) або Q.")
+
+    def ask_mode(self):
+        """Вибір інтерфейсу на старті: консоль або вікно Pygame."""
+        choice = input("Режим гри (1 — Консоль, 2 — Вікно Pygame): ").strip()
+        return "gui" if choice == "2" else "console"
 
     def ask_name(self, reserved_names=()):
         """Питає ім'я гравця; зарезервовані ніки переможців заборонені."""
@@ -561,7 +566,33 @@ def setup_console():
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
-def main():
+def run_console_session(game, ui):
+    """Ігровий цикл у консолі. Повертає 'over', 'switch' (перехід у GUI) або 'quit'."""
+    last_action = None
+    while not game.is_over:
+        ui.draw(game, last_action)
+        action = ui.ask_action()
+        last_action = action
+
+        if action == "Q":
+            ui.show_text("Вихід з гри...")
+            return "quit"
+        if action == "M":
+            return "switch"
+        if action == "P":
+            messages = [game.save(SAVE_FILE)]
+        elif action == "L":
+            messages = [game.load(SAVE_FILE)]
+        else:
+            level_before = game.level_index
+            messages = game.move(DIRECTIONS[action])
+            if game.level_index != level_before:
+                save_progress(PROGRESS_FILE, game.player.name, game.level_index)
+        ui.notify(messages)
+    return "over"
+
+
+def main(start_gui=False):
     setup_console()
     ui = ConsoleRenderer()
 
@@ -589,29 +620,41 @@ def main():
 
     game = Game(Player(name), LEVEL_FILES, level_index)
 
-    # Ігровий цикл
-    last_action = None
-    while not game.is_over:
-        ui.draw(game, last_action)
-        action = ui.ask_action()
-        last_action = action
+    # Перемикання між консоллю та GUI на одному й тому ж об'єкті Game
+    mode = "gui" if (start_gui or "--gui" in sys.argv) else ui.ask_mode()
+    result = "quit"
+    gui_ui = None
 
-        if action == "Q":
-            ui.show_text("Вихід з гри...")
+    while not game.is_over:
+        if mode == "gui":
+            try:
+                from gui import PygameRenderer
+            except ImportError:
+                ui.notify(["Для GUI встановіть бібліотеку: python -m pip install pygame-ce"])
+                mode = "console"
+                continue
+
+            gui_ui = PygameRenderer()
+            result = gui_ui.run(
+                game,
+                DIRECTIONS,
+                SAVE_FILE,
+                on_level_change=lambda g: save_progress(PROGRESS_FILE, g.player.name, g.level_index),
+            )
+            if result == "switch":
+                gui_ui.close()
+                gui_ui = None
+                mode = "console"
+                continue
             break
-        if action == "P":
-            messages = [game.save(SAVE_FILE)]
-        elif action == "L":
-            messages = [game.load(SAVE_FILE)]
-        else:
-            level_before = game.level_index
-            messages = game.move(DIRECTIONS[action])
-            if game.level_index != level_before:
-                save_progress(PROGRESS_FILE, game.player.name, game.level_index)
-        ui.notify(messages)
-    else:
-        ui.draw(game, last_action)
-        ui.show_end(game.outcome)
+
+        result = run_console_session(game, ui)
+        if result == "switch":
+            mode = "gui"
+            continue
+        break
+
+    if result == "over" or game.is_over:
         save_result(
             RESULTS_FILE,
             name=game.player.name,
@@ -623,7 +666,17 @@ def main():
         if game.outcome == "win":
             save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)  # нік резервується після повної перемоги
             game.delete_save(SAVE_FILE)
-        ui.show_top(load_records(RESULTS_FILE))
+
+        records = load_records(RESULTS_FILE)
+        if gui_ui is not None:
+            gui_ui.show_end(game, records)
+        else:
+            ui.draw(game)
+            ui.show_end(game.outcome)
+            ui.show_top(records)
+
+    if gui_ui is not None:
+        gui_ui.close()
 
 
 if __name__ == "__main__":
