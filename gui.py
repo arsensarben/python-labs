@@ -13,26 +13,37 @@ COLORS = {
     "fog_unknown": (10, 12, 18),
     "panel": (26, 29, 40),
     "border": (55, 62, 82),
-    "wall": (56, 62, 84),
-    "wall_light": (78, 86, 114),
-    "wall_shadow": (34, 38, 52),
-    "floor": (29, 34, 48),
-    "floor_visited": (36, 42, 60),
-    "grid": (34, 39, 54),
-    "player": (66, 198, 255),
-    "player_edge": (220, 248, 255),
+    "wall": (52, 58, 78),
+    "wall_light": (82, 92, 122),
+    "wall_shadow": (30, 34, 48),
+    "wall_mortar": (36, 40, 56),
+    "floor": (27, 32, 46),
+    "floor_visited": (34, 40, 58),
+    "grid": (35, 41, 56),
+    "player": (46, 152, 232),
+    "player_armor": (196, 234, 255),
+    "player_edge": (232, 248, 255),
+    "player_crest": (250, 198, 64),
     "key": (245, 197, 66),
-    "door": (163, 92, 42),
-    "door_frame": (214, 148, 72),
-    "trap": (205, 60, 75),
-    "exit": (50, 200, 120),
+    "key_shine": (255, 242, 175),
+    "door": (142, 78, 36),
+    "door_frame": (205, 142, 68),
+    "trap": (195, 48, 66),
+    "trap_shine": (248, 138, 148),
+    "exit": (50, 205, 125),
+    "exit_glow": (145, 250, 190),
     "portal": (178, 92, 255),
     "portal_core": (235, 195, 255),
-    "cracked": (118, 98, 72),
-    "ice": (115, 195, 235),
-    "ice_shine": (210, 244, 255),
-    "torch": (255, 165, 55),
-    "freeze": (110, 225, 255),
+    "cracked_tile": (58, 52, 50),
+    "cracked_light": (96, 86, 78),
+    "cracked_abyss": (12, 11, 16),
+    "cracked_edge": (185, 152, 108),
+    "ice": (96, 182, 228),
+    "ice_deep": (64, 140, 194),
+    "ice_shine": (218, 246, 255),
+    "torch": (255, 155, 45),
+    "freeze": (98, 215, 255),
+    "freeze_dark": (54, 155, 215),
     "stalker": (175, 72, 230),
     "stalker_eye": (255, 78, 115),
     "minotaur": (212, 72, 56),
@@ -116,82 +127,172 @@ class PygameRenderer:
         s = self.tile_size
 
         if symbol == "#":
+            # Кам'яна цегляна кладка: два ряди блоків зі швами, світлим верхом і тінню
             pygame.draw.rect(self.screen, COLORS["wall"], rect)
-            pygame.draw.line(self.screen, COLORS["wall_light"], rect.topleft, rect.topright, 2)
-            pygame.draw.line(self.screen, COLORS["wall_light"], rect.topleft, rect.bottomleft, 2)
-            pygame.draw.line(self.screen, COLORS["wall_shadow"], rect.bottomleft, rect.bottomright, 2)
+            mid_y = rect.centery
+            pygame.draw.line(self.screen, COLORS["wall_light"], rect.topleft, (rect.right - 1, rect.top), 2)
+            pygame.draw.line(self.screen, COLORS["wall_light"], rect.topleft, (rect.left, rect.bottom - 1), 2)
+            pygame.draw.line(self.screen, COLORS["wall_shadow"], (rect.left, rect.bottom - 2), (rect.right - 1, rect.bottom - 2), 2)
+            pygame.draw.line(self.screen, COLORS["wall_mortar"], (rect.left + 2, mid_y), (rect.right - 2, mid_y), 2)
+            pygame.draw.line(self.screen, COLORS["wall_light"], (rect.left + 2, mid_y + 2), (rect.right - 2, mid_y + 2), 1)
+            pygame.draw.line(self.screen, COLORS["wall_mortar"], (rect.centerx, rect.top + 2), (rect.centerx, mid_y), 2)
+            pygame.draw.line(self.screen, COLORS["wall_mortar"], (rect.left + s // 4, mid_y), (rect.left + s // 4, rect.bottom - 2), 2)
+            pygame.draw.line(self.screen, COLORS["wall_mortar"], (rect.right - s // 4, mid_y), (rect.right - s // 4, rect.bottom - 2), 2)
         else:
             floor_color = COLORS["floor_visited"] if in_memory else COLORS["floor"]
             pygame.draw.rect(self.screen, floor_color, rect)
             pygame.draw.rect(self.screen, COLORS["grid"], rect, 1)
 
             cx, cy = rect.center
-            if symbol == "K":
-                r = max(4, s // 6)
-                pygame.draw.circle(self.screen, COLORS["key"], (cx - s // 6, cy), r, 3)
-                pygame.draw.line(self.screen, COLORS["key"], (cx - s // 6 + r, cy), (cx + s // 4, cy), 3)
-                pygame.draw.line(self.screen, COLORS["key"], (cx + s // 6, cy), (cx + s // 6, cy + s // 6), 3)
-                pygame.draw.line(self.screen, COLORS["key"], (cx + s // 4, cy), (cx + s // 4, cy + s // 6), 3)
+            if symbol == ".":
+                # Ледь помітні кам'яні кутові акценти на плитах підлоги
+                dot_c = COLORS["grid"]
+                for dx_c, dy_c in ((4, 4), (s - 5, s - 5)):
+                    pygame.draw.circle(self.screen, dot_c, (rect.left + dx_c, rect.top + dy_c), 1)
+            elif symbol == "K":
+                # Золотий ключ зі світловим ореолом, об'ємним вушком і подвійною борідкою
+                pygame.draw.circle(self.screen, (72, 58, 28), (cx, cy), max(8, s // 3))
+                r = max(5, s // 6)
+                bow = (cx - s // 6, cy)
+                pygame.draw.circle(self.screen, COLORS["key"], bow, r, 3)
+                pygame.draw.circle(self.screen, COLORS["key_shine"], (bow[0] - 1, bow[1] - 1), max(2, r - 3), 1)
+                pygame.draw.line(self.screen, COLORS["key"], (bow[0] + r - 1, cy), (cx + s // 4 + 2, cy), 3)
+                pygame.draw.line(self.screen, COLORS["key_shine"], (bow[0] + r, cy - 1), (cx + s // 4, cy - 1), 1)
+                pygame.draw.line(self.screen, COLORS["key"], (cx + s // 7, cy), (cx + s // 7, cy + s // 6), 3)
+                pygame.draw.line(self.screen, COLORS["key"], (cx + s // 4, cy), (cx + s // 4, cy + s // 5), 3)
             elif symbol == "D":
+                # Масивні ковані двері з металевими скобами та замковою щілиною
                 inner = rect.inflate(-s // 6, -s // 6)
                 pygame.draw.rect(self.screen, COLORS["door"], inner, border_radius=4)
+                pygame.draw.line(self.screen, (95, 48, 20), (inner.left + 3, inner.top + inner.height // 3), (inner.right - 3, inner.top + inner.height // 3), 2)
+                pygame.draw.line(self.screen, (95, 48, 20), (inner.left + 3, inner.bottom - inner.height // 3), (inner.right - 3, inner.bottom - inner.height // 3), 2)
                 pygame.draw.rect(self.screen, COLORS["door_frame"], inner, 2, border_radius=4)
-                pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - 2), max(3, s // 10))
+                pygame.draw.circle(self.screen, COLORS["panel"], (cx, cy), max(5, s // 7))
+                pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - 2), max(3, s // 11))
                 pygame.draw.rect(self.screen, COLORS["key"], (cx - 2, cy, 4, max(4, s // 6)))
             elif symbol == "X":
-                m = max(6, s // 4)
-                pygame.draw.line(self.screen, COLORS["trap"], (rect.left + m, rect.top + m), (rect.right - m, rect.bottom - m), 3)
-                pygame.draw.line(self.screen, COLORS["trap"], (rect.right - m, rect.top + m), (rect.left + m, rect.bottom - m), 3)
+                # Механічна шип-пастка на темній основі-люку
+                plate = rect.inflate(-s // 5, -s // 5)
+                pygame.draw.rect(self.screen, (26, 20, 26), plate, border_radius=4)
+                pygame.draw.rect(self.screen, (115, 36, 48), plate, 1, border_radius=4)
+                m = max(7, s // 4)
+                pygame.draw.line(self.screen, COLORS["trap"], (rect.left + m, rect.top + m), (rect.right - m, rect.bottom - m), 4)
+                pygame.draw.line(self.screen, COLORS["trap"], (rect.right - m, rect.top + m), (rect.left + m, rect.bottom - m), 4)
+                pygame.draw.line(self.screen, COLORS["trap_shine"], (rect.left + m + 1, rect.top + m + 1), (rect.right - m - 1, rect.bottom - m - 1), 1)
+                pygame.draw.line(self.screen, COLORS["trap_shine"], (rect.right - m - 1, rect.top + m + 1), (rect.left + m + 1, rect.bottom - m - 1), 1)
+                pygame.draw.circle(self.screen, COLORS["trap_shine"], (cx, cy), max(2, s // 12))
             elif symbol == "E":
-                inner = rect.inflate(-s // 5, -s // 5)
-                pygame.draw.rect(self.screen, COLORS["exit"], inner, 3, border_radius=6)
+                # Світний смарагдовий вихід-портал зі сходинками
+                outer = rect.inflate(-s // 7, -s // 7)
+                pygame.draw.rect(self.screen, (24, 68, 50), outer, border_radius=6)
+                pygame.draw.rect(self.screen, COLORS["exit"], outer, 2, border_radius=6)
+                mid = rect.inflate(-s // 3, -s // 3)
+                pygame.draw.rect(self.screen, COLORS["exit"], mid, 2, border_radius=4)
                 core = rect.inflate(-s // 2, -s // 2)
-                pygame.draw.rect(self.screen, COLORS["exit"], core, border_radius=4)
+                pygame.draw.rect(self.screen, COLORS["exit_glow"], core, border_radius=3)
             elif symbol == "O":
-                # Портал: фіолетові концентричні кільця
-                pygame.draw.circle(self.screen, COLORS["portal"], (cx, cy), max(6, s // 3), 3)
-                pygame.draw.circle(self.screen, COLORS["portal_core"], (cx, cy), max(3, s // 6), 2)
+                # Подвійний магічний вихор порталу з іскрами
+                pygame.draw.circle(self.screen, (52, 28, 78), (cx, cy), max(7, s // 3))
+                pygame.draw.circle(self.screen, COLORS["portal"], (cx, cy), max(7, s // 3), 3)
+                r_in = max(4, s // 5)
+                pygame.draw.polygon(self.screen, COLORS["portal_core"], [
+                    (cx, cy - r_in), (cx + r_in, cy), (cx, cy + r_in), (cx - r_in, cy)
+                ], 2)
+                pygame.draw.circle(self.screen, (250, 232, 255), (cx, cy), max(2, s // 11))
+                for dx_s, dy_s in ((-r_in - 3, -r_in), (r_in + 3, r_in)):
+                    pygame.draw.circle(self.screen, COLORS["portal_core"], (cx + dx_s, cy + dy_s), 2)
             elif symbol == "~":
-                # Крихка підлога: тріщини на плитці
-                m = max(4, s // 6)
-                pygame.draw.line(self.screen, COLORS["cracked"], (rect.left + m, rect.top + m), (cx, cy), 2)
-                pygame.draw.line(self.screen, COLORS["cracked"], (cx, cy), (rect.right - m, cy + m), 2)
-                pygame.draw.line(self.screen, COLORS["cracked"], (cx, cy), (rect.left + m, rect.bottom - m), 2)
+                # Крихка підлога: окрема пошкоджена кам'яна плитка з глибоким проваленим розломом
+                slab = rect.inflate(-5, -5)
+                pygame.draw.rect(self.screen, COLORS["cracked_tile"], slab, border_radius=3)
+                pygame.draw.line(self.screen, COLORS["cracked_light"], slab.topleft, (slab.right - 1, slab.top), 2)
+                pygame.draw.line(self.screen, COLORS["cracked_light"], slab.topleft, (slab.left, slab.bottom - 1), 2)
+                pygame.draw.line(self.screen, COLORS["cracked_abyss"], (slab.left, slab.bottom - 1), (slab.right - 1, slab.bottom - 1), 2)
+                cracks = [
+                    ((slab.left + 3, slab.top + 6), (cx - 4, cy - 3), (cx + 1, cy - 1), (cx - 1, cy + 4), (slab.right - 4, slab.bottom - 5)),
+                    ((cx - 4, cy - 3), (cx + 4, slab.top + 3)),
+                    ((cx + 1, cy - 1), (slab.right - 3, cy - 4)),
+                    ((cx - 1, cy + 4), (slab.left + 5, slab.bottom - 3)),
+                ]
+                for path in cracks:
+                    shifted = [(px, py - 1) for px, py in path]
+                    pygame.draw.lines(self.screen, COLORS["cracked_edge"], False, shifted, 2)
+                    pygame.draw.lines(self.screen, COLORS["cracked_abyss"], False, path, 3)
             elif symbol == "=":
-                # Лід: блакитна поверхня з білими відблисками
+                # Лід: об'ємна кришталева плитка з відблисками
                 inner = rect.inflate(-4, -4)
                 pygame.draw.rect(self.screen, COLORS["ice"], inner, border_radius=4)
-                pygame.draw.line(self.screen, COLORS["ice_shine"], (inner.left + 5, inner.top + 8), (inner.left + s // 3, inner.top + 5), 2)
-                pygame.draw.line(self.screen, COLORS["ice_shine"], (cx, cy + 4), (inner.right - 6, inner.bottom - 7), 2)
+                pygame.draw.rect(self.screen, COLORS["ice_deep"], inner, 2, border_radius=4)
+                pygame.draw.line(self.screen, COLORS["ice_shine"], (inner.left + 5, inner.top + 7), (inner.left + s // 3 + 2, inner.top + 4), 2)
+                pygame.draw.line(self.screen, COLORS["ice_shine"], (cx - 3, cy + 2), (inner.right - 5, inner.bottom - 6), 2)
+                pygame.draw.line(self.screen, COLORS["ice_shine"], (inner.right - 10, inner.top + 6), (inner.right - 6, inner.top + 10), 2)
             elif symbol == "T":
-                # Факел: руків'я + полум'я
-                pygame.draw.line(self.screen, COLORS["door_frame"], (cx, cy), (cx, cy + s // 4), 4)
+                # Факел: коване руків'я, чаша і тришарове полум'я
+                pygame.draw.line(self.screen, COLORS["door_frame"], (cx, cy + 1), (cx, cy + s // 3), 4)
+                pygame.draw.line(self.screen, COLORS["wall_light"], (cx - 5, cy + 1), (cx + 5, cy + 1), 3)
+                pygame.draw.circle(self.screen, (228, 78, 38), (cx, cy - s // 9), max(5, s // 5))
                 pygame.draw.circle(self.screen, COLORS["torch"], (cx, cy - s // 10), max(4, s // 6))
-                pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - s // 10), max(2, s // 11))
+                pygame.draw.circle(self.screen, COLORS["key_shine"], (cx, cy - s // 12), max(2, s // 11))
             elif symbol == "*":
-                # Кристал заморозки: ромб + сніжинка
-                r = max(5, s // 4)
-                pts = [(cx, cy - r), (cx + r - 2, cy), (cx, cy + r), (cx - r + 2, cy)]
+                # Кристал заморозки: багатогранний 3D-кристал з іскрою
+                r = max(6, s // 3 - 1)
+                pts = [(cx, cy - r), (cx + r - 3, cy), (cx, cy + r), (cx - r + 3, cy)]
                 pygame.draw.polygon(self.screen, COLORS["freeze"], pts)
+                right_half = [(cx, cy - r), (cx + r - 3, cy), (cx, cy + r)]
+                pygame.draw.polygon(self.screen, COLORS["freeze_dark"], right_half)
                 pygame.draw.polygon(self.screen, COLORS["ice_shine"], pts, 2)
+                pygame.draw.line(self.screen, COLORS["ice_shine"], (cx, cy - r + 3), (cx, cy + r - 3), 1)
+                pygame.draw.circle(self.screen, (255, 255, 255), (cx - 2, cy - 3), 2)
 
         if in_memory:
             self.screen.blit(self.fog_mask, rect.topleft)
 
-    def _draw_player(self, rect, torch_active=False):
-        """Малює аватар гравця в межах клітинки."""
-        r = max(6, self.tile_size // 3)
+    def _draw_player(self, rect, torch_active=False, direction=(0, 0)):
+        """Малює аватар Тезея: шолом із золотим гребенем, плащ, очі по напрямку і факел."""
+        r = max(7, self.tile_size // 3)
         cx, cy = rect.center
+        dx, dy = direction
+
         glow = self.torch_glow_big if torch_active else self.torch_glow
         glow_half = glow.get_width() // 2
         self.screen.blit(glow, (cx - glow_half, cy - glow_half))
-        pygame.draw.circle(self.screen, COLORS["player"], (cx, cy), r)
-        pygame.draw.circle(self.screen, COLORS["player_edge"], (cx, cy), r, 2)
-        eye_dx = max(3, r // 3)
-        eye_dy = max(2, r // 5)
-        eye_r = max(2, r // 5)
-        pygame.draw.circle(self.screen, COLORS["bg"], (cx - eye_dx, cy - eye_dy), eye_r)
-        pygame.draw.circle(self.screen, COLORS["bg"], (cx + eye_dx, cy - eye_dy), eye_r)
+
+        # Темно-синій плащ/плечі позаду
+        cloak = pygame.Rect(cx - r - 1, cy + 1, (r + 1) * 2, r + 1)
+        pygame.draw.ellipse(self.screen, (26, 92, 168), cloak)
+        pygame.draw.ellipse(self.screen, COLORS["player"], cloak, 2)
+
+        # Шолом Тезея (голова)
+        head_cy = cy - 1
+        pygame.draw.circle(self.screen, COLORS["player_armor"], (cx, head_cy), r - 1)
+        pygame.draw.circle(self.screen, COLORS["player_edge"], (cx, head_cy), r - 1, 2)
+
+        # Темний візор + бірюзові очі, що злегка повертаються у напрямку руху
+        look_x = max(-2, min(2, dx * 2))
+        look_y = max(-1, min(1, dy))
+        visor = pygame.Rect(cx - r + 4 + look_x // 2, head_cy - 2 + look_y, (r - 4) * 2, max(5, r // 2))
+        pygame.draw.rect(self.screen, (16, 22, 36), visor, border_radius=3)
+        eye_dx = max(3, (r - 2) // 3)
+        eye_c = (95, 240, 255)
+        pygame.draw.circle(self.screen, eye_c, (cx - eye_dx + look_x, visor.centery), max(2, r // 6))
+        pygame.draw.circle(self.screen, eye_c, (cx + eye_dx + look_x, visor.centery), max(2, r // 6))
+
+        # Золотий гребінь спартанського шолома зверху
+        crest_pts = [
+            (cx - r // 2, head_cy - r + 2),
+            (cx - 2, head_cy - r - 4),
+            (cx + r // 2 + 2, head_cy - r - 2),
+            (cx + r // 3, head_cy - r // 2),
+        ]
+        pygame.draw.polygon(self.screen, COLORS["player_crest"], crest_pts)
+        pygame.draw.polygon(self.screen, (255, 145, 45), crest_pts, 1)
+
+        # Маленький факел у правій руці (горить яскравіше, коли активовано предмет Факел)
+        tx, ty = cx + r + 1, cy + 2
+        pygame.draw.line(self.screen, COLORS["door_frame"], (tx, ty), (tx, ty + 6), 3)
+        flame_r = 5 if torch_active else 3
+        pygame.draw.circle(self.screen, COLORS["torch"], (tx, ty - 2), flame_r)
+        pygame.draw.circle(self.screen, COLORS["key_shine"], (tx, ty - 2), max(1, flame_r - 2))
 
     def _draw_enemy(self, enemy, rect, frozen=False):
         """Малює ворога (Переслідувача або Мінотавра), з крижаним відтінком під заморозкою."""
@@ -308,7 +409,11 @@ class PygameRenderer:
                 self._draw_enemy(enemy, enemy_rect, frozen=frozen)
 
         if player_rect is not None:
-            self._draw_player(player_rect, torch_active=player.torch_ticks > 0)
+            self._draw_player(
+                player_rect,
+                torch_active=player.torch_ticks > 0,
+                direction=getattr(game, "last_direction", (0, 0)),
+            )
         self.screen.set_clip(None)
 
         # Верхня панель статусу (HUD)
