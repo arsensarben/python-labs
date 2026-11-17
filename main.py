@@ -5,9 +5,13 @@ import sys
 from collections import deque
 from datetime import datetime
 
-LEVEL_FILES = ["level1.txt", "level2.txt", "level3.txt"]
 TOTAL_LEVELS = 10
-VISION_RADIUS = 3
+VISION_RADIUS = 4
+LEVELS_DIR = "levels"
+STORY_LEVELS = {
+    0: os.path.join(LEVELS_DIR, "level_01_intro.txt"),
+    9: os.path.join(LEVELS_DIR, "level_10_boss.txt"),
+}
 RESULTS_FILE = "results.txt"
 PROGRESS_FILE = "progress.txt"
 SAVE_FILE = "savegame.pkl"
@@ -130,11 +134,12 @@ TILE_TYPES = {cls.symbol: cls for cls in (Floor, Wall, Key, Door, Exit, Trap)}
 class Maze:
     """Поле рівня: матриця об'єктів Tile, доступ grid[y][x]."""
 
-    def __init__(self, grid, start):
+    def __init__(self, grid, start, raw_field=None):
         self.grid = grid
         self.start = start
         self.height = len(grid)
         self.width = len(grid[0])
+        self.raw_field = raw_field  # початкова символьна матриця для експорту рівня у .txt
 
     def __contains__(self, pos):
         """Дозволяє перевіряти межі поля через `pos in maze`."""
@@ -268,7 +273,8 @@ def build_maze_from_field(field, source_name):
         [TILE_TYPES["." if cell == "@" else cell]() for cell in row]  # під гравцем — підлога
         for row in field
     ]
-    maze = Maze(grid, start)
+    raw_copy = [row[:] for row in field]
+    maze = Maze(grid, start, raw_field=raw_copy)
 
     errors = maze.check_reachability()
     if errors:
@@ -286,8 +292,9 @@ def load_maze(path):
 
 
 def _bfs_field_distances(field, start, blocked):
-    """BFS по символьній матриці: повертає {координата: відстань від start}."""
+    """BFS по символьній матриці: повертає (відстані, батьки) від start."""
     dist = {start: 0}
+    parent = {start: None}
     queue = deque([start])
     while queue:
         x, y = queue.popleft()
@@ -298,20 +305,131 @@ def _bfs_field_distances(field, start, blocked):
             if field[ny][nx] in blocked:
                 continue
             dist[(nx, ny)] = dist[(x, y)] + 1
+            parent[(nx, ny)] = (x, y)
             queue.append((nx, ny))
-    return dist
+    return dist, parent
+
+
+def _pick_door_cell(dist, parent, start):
+    """Обирає клітинку-двері в проході між стінами так, щоб за нею була ~третина карти."""
+    order = sorted(dist, key=dist.get, reverse=True)
+    subtree = {pos: 1 for pos in dist}
+    for pos in order:
+        p = parent[pos]
+        if p is not None:
+            subtree[p] += subtree[pos]
+
+    total = len(dist)
+    target = total * 0.33
+    # Прохід між двома стінами в DFS-сітці має рівно одну непарну координату
+    doorways = [
+        pos for pos in dist
+        if pos != start and parent[pos] != start
+        and (pos[0] % 2 != pos[1] % 2)
+        and 8 <= subtree[pos] <= total - 12
+    ]
+    if not doorways:
+        doorways = [pos for pos in dist if pos != start and parent[pos] != start and subtree[pos] >= 4]
+    return min(doorways, key=lambda pos: abs(subtree[pos] - target))
+
+
+def _remove_dead_ends(field, region, door_pos, ratio=0.95):
+    """Прибирає майже всі тупики (~95%), перетворюючи їх на петлі без обходу дверей."""
+    height, width = len(field), len(field[0])
+    dead_ends = [
+        pos for pos in region
+        if sum(field[pos[1] + dy][pos[0] + dx] == "." for dx, dy in DIRECTIONS.values()) == 1
+    ]
+    random.shuffle(dead_ends)
+
+    removed = 0
+    goal = int(len(dead_ends) * ratio)
+    for x, y in dead_ends:
+        if removed >= goal:
+            break
+        if sum(field[y + dy][x + dx] == "." for dx, dy in DIRECTIONS.values()) > 1:
+            continue
+
+        # Шукаємо стіну, яка веде в інший коридор тієї ж половини карти
+        wall_options = []
+        for dx, dy in DIRECTIONS.values():
+            wx, wy = x + dx, y + dy
+            ox, oy = x + dx * 2, y + dy * 2
+            if not (1 <= wx < width - 1 and 1 <= wy < height - 1):
+                continue
+            if field[wy][wx] != "#":
+                continue
+            if abs(wx - door_pos[0]) + abs(wy - door_pos[1]) <= 1:
+                continue
+            if region.get((ox, oy)) == region[(x, y)]:
+                wall_options.append((wx, wy, ox, oy))
+
+        if not wall_options:
+            continue
+
+        # Якщо навпроти теж тупик — з'єднуємо першочергово, це прибирає одразу два тупики
+        preferred = [
+            opt for opt in wall_options
+            if sum(field[opt[3] + dy][opt[2] + dx] == "." for dx, dy in DIRECTIONS.values()) == 1
+        ]
+        wx, wy, _, _ = random.choice(preferred or wall_options)
+        field[wy][wx] = "."
+        region[(wx, wy)] = region[(x, y)]
+        removed += 1
+
+
+def _has_short_path(field, start, target, max_steps):
+    """Перевіряє обмеженим BFS, чи можна дійти від start до target не більше ніж за max_steps."""
+    visited = {start}
+    queue = deque([(start, 0)])
+    while queue:
+        (x, y), steps = queue.popleft()
+        if steps >= max_steps:
+            continue
+        for dx, dy in DIRECTIONS.values():
+            nx, ny = x + dx, y + dy
+            if (nx, ny) == target:
+                return True
+            if (nx, ny) in visited or not (0 <= ny < len(field) and 0 <= nx < len(field[0])):
+                continue
+            if field[ny][nx] == ".":
+                visited.add((nx, ny))
+                queue.append(((nx, ny), steps + 1))
+    return False
+
+
+def _break_long_corridors(field, region, door_pos, min_detour=12):
+    """Розрізає довгі односторонні коридори, якщо обхід стіни довший за min_detour кроків."""
+    height, width = len(field), len(field[0])
+    candidates = []
+    for wy in range(1, height - 1):
+        for wx in range(1, width - 1):
+            if field[wy][wx] != "#" or wx % 2 == wy % 2:
+                continue
+            if abs(wx - door_pos[0]) + abs(wy - door_pos[1]) <= 1:
+                continue
+            a, b = ((wx - 1, wy), (wx + 1, wy)) if wx % 2 == 0 else ((wx, wy - 1), (wx, wy + 1))
+            if a in region and b in region and region[a] == region[b]:
+                candidates.append(((wx, wy), a, b))
+
+    random.shuffle(candidates)
+    for (wx, wy), a, b in candidates:
+        if not _has_short_path(field, a, b, min_detour - 1):
+            field[wy][wx] = "."
+            region[(wx, wy)] = region[a]
 
 
 def generate_level_field(width, height, traps):
-    """Процедурно будує символьну матрицю лабіринту (DFS + петлі + об'єкти)."""
+    """Процедурно будує символьну матрицю лабіринту (Growing Tree + короткі петлі + двері посеред карти)."""
     field = [["#"] * width for _ in range(height)]
     start = (1, 1)
     field[1][1] = "."
-    stack = [start]
+    active = [start]
 
-    # 1. Вирізаємо ідеальний лабіринт алгоритмом DFS зі стеком
-    while stack:
-        x, y = stack[-1]
+    # 1. Вирізаємо дерево алгоритмом Growing Tree (50% DFS, 50% випадкова гілка) — менше довгих змійок
+    while active:
+        idx = len(active) - 1 if random.random() < 0.5 else random.randrange(len(active))
+        x, y = active[idx]
         neighbors = [
             (x + dx * 2, y + dy * 2)
             for dx, dy in DIRECTIONS.values()
@@ -322,56 +440,49 @@ def generate_level_field(width, height, traps):
             nx, ny = random.choice(neighbors)
             field[(y + ny) // 2][(x + nx) // 2] = "."
             field[ny][nx] = "."
-            stack.append((nx, ny))
+            active.append((nx, ny))
         else:
-            stack.pop()
+            active.pop(idx)
 
-    # 2. Знаходимо найвіддаленіший тупик для виходу ще до пробиття петель
-    distances = _bfs_field_distances(field, start, {"#"})
-    dead_ends = [
-        pos for pos in distances
-        if pos != start and sum(field[pos[1] + dy][pos[0] + dx] == "." for dx, dy in DIRECTIONS.values()) == 1
-    ]
-    exit_pos = max(
-        dead_ends,
-        key=lambda pos: distances[pos] + (abs(pos[0] - start[0]) + abs(pos[1] - start[1])) * 2,
-    )
-    door_pos = next(
-        (exit_pos[0] + dx, exit_pos[1] + dy)
-        for dx, dy in DIRECTIONS.values()
-        if field[exit_pos[1] + dy][exit_pos[0] + dx] == "."
-    )
-
-    # 3. Пробиваємо ~18% внутрішніх стін-перегородок, щоб утворити кільця та обходи
-    wall_candidates = [
-        (x, y)
-        for y in range(1, height - 1)
-        for x in range(1, width - 1)
-        if field[y][x] == "#" and abs(x - exit_pos[0]) + abs(y - exit_pos[1]) > 1
-        and (
-            (field[y][x - 1] == "." and field[y][x + 1] == "." and field[y - 1][x] == "#" and field[y + 1][x] == "#")
-            or (field[y - 1][x] == "." and field[y + 1][x] == "." and field[y][x - 1] == "#" and field[y][x + 1] == "#")
-        )
-    ]
-    for wx, wy in random.sample(wall_candidates, int(len(wall_candidates) * 0.18)):
-        field[wy][wx] = "."
-
-    # 4. Ставимо гравця, двері, вихід і ключ (ключ — у найдальшій доступній без дверей точці)
-    field[start[1]][start[0]] = "@"
-    field[exit_pos[1]][exit_pos[0]] = "E"
+    # 2. Знаходимо перешийок для дверей D, який ділить карту на Зону А (до дверей) і Зону Б (за дверима)
+    dist_all, parent = _bfs_field_distances(field, start, {"#"})
+    door_pos = _pick_door_cell(dist_all, parent, start)
     field[door_pos[1]][door_pos[0]] = "D"
 
-    before_door = _bfs_field_distances(field, start, {"#", "D", "E"})
-    key_candidates = [pos for pos in before_door if pos != start]
-    key_pos = max(key_candidates, key=before_door.get)
+    dist_a, _ = _bfs_field_distances(field, start, {"#", "D"})
+    side_a = set(dist_a)
+    side_b = {pos for pos in dist_all if pos not in side_a and pos != door_pos}
+    region = {pos: "A" for pos in side_a} | {pos: "B" for pos in side_b}
+
+    # 3. Прибираємо ~95% тупиків і розрізаємо довгі односторонні проходи в обох зонах
+    _remove_dead_ends(field, region, door_pos, ratio=0.95)
+    _break_long_corridors(field, region, door_pos, min_detour=12)
+
+    # 4. Ставимо вихід E у найвіддаленішому кутку за дверима, а ключ K — у найвіддаленішій точці до дверей
+    dist_b, _ = _bfs_field_distances(field, door_pos, {"#"} | side_a)
+    exit_candidates = [pos for pos in side_b if pos in dist_b]
+    far_exits = [pos for pos in exit_candidates if abs(pos[0] - door_pos[0]) + abs(pos[1] - door_pos[1]) > 1]
+    exit_pos = max(
+        far_exits or exit_candidates,
+        key=lambda pos: dist_b[pos] + (abs(pos[0] - start[0]) + abs(pos[1] - start[1])) * 2,
+    )
+
+    dist_before_door, _ = _bfs_field_distances(field, start, {"#", "D"})
+    key_candidates = [pos for pos in dist_before_door if pos != start]
+    key_pos = max(key_candidates, key=dist_before_door.get)
+
+    field[start[1]][start[0]] = "@"
+    field[exit_pos[1]][exit_pos[0]] = "E"
     field[key_pos[1]][key_pos[0]] = "K"
 
-    # 5. Безпечно розставляємо пастки (перевіряємо кожну, щоб не перекрила шлях до ключа чи виходу)
+    # 5. Розставляємо пастки, перевіряючи BFS після кожної, щоб шлях до ключа й виходу був відкритим
     trap_candidates = [
         (x, y)
         for y in range(1, height - 1)
         for x in range(1, width - 1)
-        if field[y][x] == "." and abs(x - start[0]) + abs(y - start[1]) > 2
+        if field[y][x] == "."
+        and abs(x - start[0]) + abs(y - start[1]) > 2
+        and abs(x - door_pos[0]) + abs(y - door_pos[1]) > 1
     ]
     random.shuffle(trap_candidates)
 
@@ -380,8 +491,8 @@ def generate_level_field(width, height, traps):
         if placed >= traps:
             break
         field[ty][tx] = "X"
-        ok_key = key_pos in _bfs_field_distances(field, start, {"#", "D", "X"})
-        ok_exit = exit_pos in _bfs_field_distances(field, start, {"#", "X"})
+        ok_key = key_pos in _bfs_field_distances(field, start, {"#", "D", "X"})[0]
+        ok_exit = exit_pos in _bfs_field_distances(field, start, {"#", "X"})[0]
         if ok_key and ok_exit:
             placed += 1
         else:
@@ -460,18 +571,21 @@ class Player:
 class Game:
     """Правила гри. Нічого не друкує: повертає повідомлення для рендера."""
 
-    def __init__(self, player, level_files=None, level_index=0, total_levels=TOTAL_LEVELS):
+    def __init__(self, player, custom_file=None, level_index=0, total_levels=TOTAL_LEVELS):
         self.player = player
-        self.level_files = level_files
-        self.total_levels = len(level_files) if level_files else total_levels
+        self.custom_file = custom_file
+        self.total_levels = 1 if custom_file else total_levels
         self.level_index = level_index
         self.outcome = None  # None, "win" або "lose"
         self.maze = None
         self._load_level()
 
     def _load_level(self):
-        if self.level_files:
-            self.maze = Maze.from_file(self.level_files[self.level_index])
+        if self.custom_file:
+            self.maze = Maze.from_file(self.custom_file)
+        elif self.level_index in STORY_LEVELS:
+            # 1-й (навчальний) та 10-й (фінальний) рівні беруться з папки levels/
+            self.maze = Maze.from_file(STORY_LEVELS[self.level_index])
         else:
             self.maze = Maze.generate(self.level_index + 1)
         self.player.start_level(self.maze.start, self.maze)
@@ -538,7 +652,7 @@ class Game:
             "player": self.player,
             "maze": self.maze,
             "level_index": self.level_index,
-            "level_files": self.level_files,
+            "custom_file": self.custom_file,
             "total_levels": self.total_levels,
         }
         with open(path, "wb") as f:
@@ -557,10 +671,31 @@ class Game:
             return f"Збереження для '{self.player.name}' не знайдено або пошкоджене."
 
         self.player, self.maze, self.level_index = player, maze, level_index
-        self.level_files = state.get("level_files", self.level_files)
+        self.custom_file = state.get("custom_file", self.custom_file)
         self.total_levels = state.get("total_levels", self.total_levels)
         self.outcome = None
         return "Гру завантажено."
+
+    def export_level(self, folder=LEVELS_DIR):
+        """Зберігає поточну карту в levels/gen_*.txt (префікс gen_ відрізняє від сюжетних)."""
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        filename = f"gen_lvl{self.level_index + 1:02d}_{stamp}.txt"
+        path = os.path.join(folder, filename)
+
+        if self.maze.raw_field:
+            lines = ["".join(row) for row in self.maze.raw_field]
+        else:
+            lines = []
+            for y, row in enumerate(self.maze.grid):
+                lines.append("".join(
+                    "@" if (x, y) == self.maze.start else tile.symbol
+                    for x, tile in enumerate(row)
+                ))
+
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        return f"Карту збережено у {path}"
 
     def delete_save(self, path):
         """Видаляє збереження поточного гравця після завершення гри."""
@@ -577,7 +712,7 @@ class Game:
             os.remove(path)
 
     def __repr__(self):
-        return f"Game(level={self.level_index + 1}/{len(self.level_files)}, outcome={self.outcome!r})"
+        return f"Game(level={self.level_index + 1}/{self.total_levels}, outcome={self.outcome!r})"
 
 
 # ===================== Рекорди та прогрес (файли) =====================
@@ -600,7 +735,7 @@ def load_records(path):
 
 
 def load_progress(path):
-    """Читає прогрес: словник {ім'я: індекс рівня або 'DONE'}."""
+    """Читає прогрес: {ім'я: 'DONE' або кортеж (індекс_рівня, бали, кроки)}."""
     if not os.path.exists(path):
         return {}
     with open(path, "r", encoding="utf-8") as f:
@@ -608,17 +743,25 @@ def load_progress(path):
     progress = {}
     for line in lines:
         name, status = line.split("=", 1)
-        progress[name] = COMPLETED_STATUS if status == COMPLETED_STATUS else int(status)
+        if status == COMPLETED_STATUS:
+            progress[name] = COMPLETED_STATUS
+        else:
+            parts = [int(p) for p in status.split(",")]
+            lvl = parts[0]
+            score = parts[1] if len(parts) > 1 else 0
+            steps = parts[2] if len(parts) > 2 else 0
+            progress[name] = (lvl, score, steps)
     return progress
 
 
-def save_progress(path, name, status):
-    """Оновлює прогрес гравця (індекс рівня або 'DONE') і перезаписує файл."""
+def save_progress(path, name, status, score=0, steps=0):
+    """Оновлює прогрес гравця ('DONE' або 'рівень,бали,кроки') і перезаписує файл."""
     progress = load_progress(path)
-    progress[name] = status
+    progress[name] = COMPLETED_STATUS if status == COMPLETED_STATUS else (status, score, steps)
     with open(path, "w", encoding="utf-8") as f:
         for player, value in progress.items():
-            f.write(f"{player}={value}\n")
+            text = value if value == COMPLETED_STATUS else ",".join(str(v) for v in value)
+            f.write(f"{player}={text}\n")
 
 
 # ===================== Консольний вивід =====================
@@ -628,7 +771,7 @@ class ConsoleRenderer:
 
     PLAYER_VIEW = "😎"
     END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Пастка! Ти програв 💀"}
-    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L", "M"}
+    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L", "M", "C"}
 
     def draw(self, game, last_action=None):
         os.system("cls" if os.name == "nt" else "clear")
@@ -661,17 +804,17 @@ class ConsoleRenderer:
                     elif tile.symbol == "#":
                         chars.append("▒▒")
                     else:
-                        chars.append("··")
+                        chars.append("  ")
                 else:
                     chars.append("░░")
             print("".join(chars))
 
     def ask_action(self):
         while True:
-            action = input("Куди йдемо? (W/A/S/D), P — зберегти, L — завантажити, M — вікно GUI, Q — вихід: ").strip().upper()
+            action = input("Куди йдемо? (W/A/S/D), P — зберегти, L — завантажити, C — експорт карти, M — GUI, Q — вихід: ").strip().upper()
             if action in self.ACTIONS:
                 return action
-            print("Помилка! Тільки W, A, S, D, P, L, M (GUI) або Q.")
+            print("Помилка! Тільки W, A, S, D, P, L, C (експорт), M (GUI) або Q.")
 
     def ask_mode(self):
         """Вибір інтерфейсу на старті: консоль або вікно Pygame."""
@@ -747,11 +890,13 @@ def run_console_session(game, ui):
             messages = [game.save(SAVE_FILE)]
         elif action == "L":
             messages = [game.load(SAVE_FILE)]
+        elif action == "C":
+            messages = [game.export_level()]
         else:
             level_before = game.level_index
             messages = game.move(DIRECTIONS[action])
             if game.level_index != level_before:
-                save_progress(PROGRESS_FILE, game.player.name, game.level_index)
+                save_progress(PROGRESS_FILE, game.player.name, game.level_index, game.player.score, game.player.steps)
         ui.notify(messages)
     return "over"
 
@@ -760,12 +905,14 @@ def main(start_gui=False):
     setup_console()
     ui = ConsoleRenderer()
 
-    use_txt = "--txt" in sys.argv
-    level_files = LEVEL_FILES if use_txt else None
+    # Якщо передано шлях до .txt карти (наприклад levels/gen_....txt) — запускаємо саме її
+    args = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
+    custom_file = args[0] if args else None
 
-    # Завжди перевіряємо файли рівнів на старті (для захисту таски валідації)
+    # Перевіряємо сюжетні рівні (та передану карту, якщо є) на старті
+    files_to_check = [custom_file] if custom_file else list(STORY_LEVELS.values())
     try:
-        for path in LEVEL_FILES:
+        for path in files_to_check:
             _ = Maze.from_file(path)
     except FileNotFoundError as error:
         ui.show_text(f"Помилка: не знайдено файл рівня ({error.filename})!")
@@ -778,15 +925,19 @@ def main(start_gui=False):
     reserved = {player for player, status in progress.items() if status == COMPLETED_STATUS}
     name = ui.ask_name(reserved)
 
-    total_levels = len(LEVEL_FILES) if use_txt else TOTAL_LEVELS
+    total_levels = 1 if custom_file else TOTAL_LEVELS
     level_index = 0
-    saved_status = progress.get(name, 0)
-    if isinstance(saved_status, int) and saved_status > 0:
-        saved_level = min(saved_status, total_levels - 1)
-        if ui.ask_yes(f"Продовжити з рівня {saved_level + 1}?"):
-            level_index = saved_level
+    player = Player(name)
+    if not custom_file:
+        saved_status = progress.get(name)
+        if isinstance(saved_status, tuple) and saved_status[0] > 0:
+            saved_level = min(saved_status[0], total_levels - 1)
+            if ui.ask_yes(f"Продовжити з рівня {saved_level + 1}?"):
+                level_index = saved_level
+                player.score = saved_status[1]
+                player.steps = saved_status[2]
 
-    game = Game(Player(name), level_files, level_index, total_levels)
+    game = Game(player, custom_file=custom_file, level_index=level_index, total_levels=total_levels)
 
     # Перемикання між консоллю та GUI на одному й тому ж об'єкті Game
     mode = "gui" if (start_gui or "--gui" in sys.argv) else ui.ask_mode()
@@ -807,7 +958,7 @@ def main(start_gui=False):
                 game,
                 DIRECTIONS,
                 SAVE_FILE,
-                on_level_change=lambda g: save_progress(PROGRESS_FILE, g.player.name, g.level_index),
+                on_level_change=lambda g: save_progress(PROGRESS_FILE, g.player.name, g.level_index, g.player.score, g.player.steps),
             )
             if result == "switch":
                 gui_ui.close()
@@ -831,7 +982,7 @@ def main(start_gui=False):
             score=game.player.score,
             level=game.level_index + 1,
         )
-        if game.outcome == "win":
+        if game.outcome == "win" and not game.custom_file:
             save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)  # нік резервується після повної перемоги
             game.delete_save(SAVE_FILE)
 

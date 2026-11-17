@@ -27,7 +27,7 @@ COLORS = {
     "trap": (205, 60, 75),
     "exit": (50, 200, 120),
     "text": (235, 240, 248),
-    "muted": (155, 165, 185),
+    "muted": (195, 206, 225),
     "notice_bg": (45, 72, 110),
 }
 
@@ -53,7 +53,7 @@ class PygameRenderer:
         self.font = pygame.font.SysFont("segoeui,arial,dejavusans", 18)
         self.font_bold = pygame.font.SysFont("segoeui,arial,dejavusans", 20, bold=True)
         self.font_big = pygame.font.SysFont("segoeui,arial,dejavusans", 34, bold=True)
-        self.font_small = pygame.font.SysFont("segoeui,arial,dejavusans", 15)
+        self.font_small = pygame.font.SysFont("segoeui,arial,dejavusans", 16)
         self.clock = pygame.time.Clock()
         self.tile_size = TILE_SIZE
 
@@ -67,8 +67,8 @@ class PygameRenderer:
         self.fog_mask = pygame.Surface((self.tile_size, self.tile_size), pygame.SRCALPHA)
         self.fog_mask.fill((10, 12, 18, 155))
 
-        # М'яке світіння факела навколо гравця
-        glow_r = self.tile_size * 3
+        # М'яке світіння факела навколо гравця під VISION_RADIUS = 4
+        glow_r = self.tile_size * 4
         self.torch_glow = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
         for radius, alpha in ((glow_r, 12), (int(glow_r * 0.72), 18), (int(glow_r * 0.42), 24)):
             pygame.draw.circle(self.torch_glow, (255, 210, 120, alpha), (glow_r, glow_r), radius)
@@ -204,7 +204,7 @@ class PygameRenderer:
             msg_surf = self.font.render(notice, True, COLORS["text"])
             self.screen.blit(msg_surf, (banner.x + 12, banner.y + (banner.height - msg_surf.get_height()) // 2))
         else:
-            hint = "WASD / Стрілки — хід   |   P — зберегти   |   L — завантажити   |   M — консоль   |   Q / Esc — вихід"
+            hint = "WASD / Стрілки — хід   |   P — зберегти   |   L — завантажити   |   C — експорт карти   |   M — консоль   |   Q/Esc — вихід"
             hint_surf = self.font_small.render(hint, True, COLORS["muted"])
             self.screen.blit(hint_surf, ((width - hint_surf.get_width()) // 2, footer_y + (FOOTER_HEIGHT - hint_surf.get_height()) // 2))
 
@@ -239,6 +239,8 @@ class PygameRenderer:
                     notice = game.save(save_file)
                 elif event.key == pygame.K_l:
                     notice = game.load(save_file)
+                elif event.key == pygame.K_c:
+                    notice = game.export_level()
                 elif event.key in KEY_TO_ACTION:
                     action = KEY_TO_ACTION[event.key]
                     level_before = game.level_index
