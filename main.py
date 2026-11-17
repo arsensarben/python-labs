@@ -7,6 +7,10 @@ from datetime import datetime
 
 TOTAL_LEVELS = 10
 VISION_RADIUS = 4
+TORCH_VISION_RADIUS = 7
+TORCH_DURATION = 15
+FREEZE_DURATION = 6
+MAX_INVENTORY = 3
 LEVELS_DIR = "levels"
 STORY_LEVELS = {
     0: os.path.join(LEVELS_DIR, "level_01_intro.txt"),
@@ -125,8 +129,97 @@ class Trap(Tile):
         return False  # пастка смертельна, BFS її обходить
 
 
+class Portal(Tile):
+    symbol = "O"
+    name = "портал"
+    view = "🌀"
+    walkable = True
+
+    def on_enter(self, game, pos):
+        # Знаходимо парний портал на карті та переносимо гравця без повторного спрацьовування
+        targets = [p for p in game.maze.find(Portal) if p != pos]
+        if not targets:
+            return None
+        dest = targets[0]
+        game.player.pos = dest
+        game.player.visited.add(dest)
+        game.player.reveal_around(game.maze)
+        return "Телепортація крізь портал!"
+
+
+class CrackedFloor(Tile):
+    symbol = "~"
+    name = "крихка підлога"
+    view = "≈≈"
+    walkable = True
+
+    def on_enter(self, game, pos):
+        if game.freeze_ticks > 0:
+            return "Крихка підлога втримала тебе завдяки заморозці!"
+        game.maze.set_tile(pos, Trap())
+        return "Підлога під ногами тріснула — позаду пастка!"
+
+
+class Ice(Tile):
+    symbol = "="
+    name = "лід"
+    view = "=="
+    walkable = True
+
+    def on_enter(self, game, pos):
+        # Ковзання на 1 клітинку далі за напрямком ходу, якщо там безпечно і немає іншого льоду/порталу
+        dx, dy = game.last_direction
+        slide_pos = (pos[0] + dx, pos[1] + dy)
+        if slide_pos not in game.maze:
+            return None
+        next_tile = game.maze.get_tile(slide_pos)
+        if not next_tile.can_enter(game.player) or isinstance(next_tile, Trap):
+            return None
+        game.player.pos = slide_pos
+        game.player.visited.add(slide_pos)
+        game.player.reveal_around(game.maze)
+        game.player.score += next_tile.points
+        if not isinstance(next_tile, Ice):
+            extra = next_tile.on_enter(game, slide_pos)
+            return extra or "Ковзання по льоду!"
+        return "Ковзання по льоду!"
+
+
+class Torch(Tile):
+    symbol = "T"
+    name = "факел"
+    view = "🔦"
+    walkable = True
+    reward = 5
+
+    def on_enter(self, game, pos):
+        if not game.player.collect(self.name):
+            return f"Рюкзак заповнений ({MAX_INVENTORY}/{MAX_INVENTORY})! Використай 1 або 2."
+        game.player.score += self.reward
+        game.maze.set_tile(pos, Floor())
+        return f"Підібрано факел! +{self.reward} балів (клавіша 1/F)"
+
+
+class FreezeCrystal(Tile):
+    symbol = "*"
+    name = "заморозка"
+    view = "❄️ "
+    walkable = True
+    reward = 5
+
+    def on_enter(self, game, pos):
+        if not game.player.collect(self.name):
+            return f"Рюкзак заповнений ({MAX_INVENTORY}/{MAX_INVENTORY})! Використай 1 або 2."
+        game.player.score += self.reward
+        game.maze.set_tile(pos, Floor())
+        return f"Підібрано кристал заморозки! +{self.reward} балів (клавіша 2/Z)"
+
+
 # Символ у файлі -> клас клітинки
-TILE_TYPES = {cls.symbol: cls for cls in (Floor, Wall, Key, Door, Exit, Trap)}
+TILE_TYPES = {
+    cls.symbol: cls
+    for cls in (Floor, Wall, Key, Door, Exit, Trap, Portal, CrackedFloor, Ice, Torch, FreezeCrystal)
+}
 
 
 # ===================== Лабіринт =====================
@@ -419,6 +512,24 @@ def _break_long_corridors(field, region, door_pos, min_detour=12):
             region[(wx, wy)] = region[a]
 
 
+def _all_safe_connected(field, start, zone_a, all_walkable, extra_blocked=()):
+    """Перевіряє, що всі безпечні клітинки лишаються зв'язними навіть при зруйнованій крихкій підлозі."""
+    blocked_base = {"#", "X", "~"} | set(extra_blocked)
+    reach_a = set(_bfs_field_distances(field, start, blocked_base | {"D"})[0])
+    safe_a = {pos for pos in zone_a if field[pos[1]][pos[0]] not in blocked_base}
+    if not safe_a <= reach_a:
+        return False
+
+    reach_all = set(_bfs_field_distances(field, start, blocked_base)[0])
+    safe_all = {pos for pos in all_walkable if field[pos[1]][pos[0]] not in blocked_base}
+    return safe_all <= reach_all
+
+
+def _has_neighbor_hazard(field, x, y):
+    """True, якщо поруч уже стоїть пастка 'X' або крихка підлога '~'."""
+    return any(field[y + dy][x + dx] in ("X", "~") for dx, dy in DIRECTIONS.values())
+
+
 def generate_level_field(width, height, traps):
     """Процедурно будує символьну матрицю лабіринту (Growing Tree + короткі петлі + двері посеред карти)."""
     field = [["#"] * width for _ in range(height)]
@@ -475,7 +586,24 @@ def generate_level_field(width, height, traps):
     field[exit_pos[1]][exit_pos[0]] = "E"
     field[key_pos[1]][key_pos[0]] = "K"
 
-    # 5. Розставляємо пастки, перевіряючи BFS після кожної, щоб шлях до ключа й виходу був відкритим
+    # 5. Додаємо пару порталів у Зоні А, лід, крихку підлогу та предмети для рюкзака
+    free_a = [
+        pos for pos in side_a
+        if field[pos[1]][pos[0]] == "." and abs(pos[0] - start[0]) + abs(pos[1] - start[1]) > 2
+    ]
+    random.shuffle(free_a)
+    if len(free_a) >= 2:
+        p1 = free_a[0]
+        far_p = [p for p in free_a[1:] if abs(p[0] - p1[0]) + abs(p[1] - p1[1]) >= 6]
+        if far_p:
+            p2 = far_p[0]
+            field[p1[1]][p1[0]] = "O"
+            field[p2[1]][p2[0]] = "O"
+
+    # 6. Розставляємо пастки так, щоб жодна клітинка карти не опинилась в ізольованій кишені
+    zone_a = {pos for pos, r in region.items() if r == "A"}
+    all_walkable = set(region) | {door_pos}
+
     trap_candidates = [
         (x, y)
         for y in range(1, height - 1)
@@ -490,13 +618,44 @@ def generate_level_field(width, height, traps):
     for tx, ty in trap_candidates:
         if placed >= traps:
             break
+        if _has_neighbor_hazard(field, tx, ty):
+            continue
         field[ty][tx] = "X"
-        ok_key = key_pos in _bfs_field_distances(field, start, {"#", "D", "X"})[0]
-        ok_exit = exit_pos in _bfs_field_distances(field, start, {"#", "X"})[0]
-        if ok_key and ok_exit:
+        if _all_safe_connected(field, start, zone_a, all_walkable):
             placed += 1
         else:
             field[ty][tx] = "."
+
+    # 7. Додаємо крихку підлогу (~), лід (=), факели (T) та кристали заморозки (*)
+    extras = [
+        (x, y)
+        for y in range(1, height - 1)
+        for x in range(1, width - 1)
+        if field[y][x] == "."
+        and abs(x - start[0]) + abs(y - start[1]) > 2
+        and abs(x - door_pos[0]) + abs(y - door_pos[1]) > 1
+    ]
+    random.shuffle(extras)
+
+    # Крихку підлогу (~) і лід (=) ставимо тільки там, де всі сусідні проходи лишаються зв'язними
+    for symbol, limit in (("~", 3), ("=", 3)):
+        added = 0
+        for px, py in extras:
+            if added >= limit or field[py][px] != ".":
+                continue
+            if symbol == "~" and _has_neighbor_hazard(field, px, py):
+                continue
+            field[py][px] = symbol
+            if _all_safe_connected(field, start, zone_a, all_walkable, extra_blocked=("=",)):
+                added += 1
+            else:
+                field[py][px] = "."
+
+    leftover = [p for p in extras if field[p[1]][p[0]] == "."]
+    for symbol, limit in (("T", 2), ("*", 2)):
+        for _ in range(min(limit, len(leftover))):
+            px, py = leftover.pop()
+            field[py][px] = symbol
 
     return field
 
@@ -504,15 +663,17 @@ def generate_level_field(width, height, traps):
 # ===================== Гравець =====================
 
 class Player:
-    """Стан гравця: позиція, інвентар, бали, кроки."""
+    """Стан гравця: позиція, рюкзак із лімітом місткості, бали, кроки, факел."""
 
     def __init__(self, name, pos=(0, 0)):
         self.name = name
         self.pos = pos
-        self.__inventory = set()  # __private (name mangling): захист від прямої зміни ззовні
+        self.__has_key = False
+        self.__inventory = []     # __private (name mangling): рюкзак до MAX_INVENTORY предметів
         self.visited = {pos}
         self._score = 0           # _protected: керуємо через @property score
         self.steps = 0
+        self.torch_ticks = 0
 
     @property
     def score(self):
@@ -524,14 +685,28 @@ class Player:
             raise ValueError("бали не можуть бути від'ємними")
         self._score = value
 
-    def can_see(self, pos, radius=VISION_RADIUS):
+    @property
+    def vision_radius(self):
+        """Радіус огляду збільшується, доки горить факел."""
+        return TORCH_VISION_RADIUS if self.torch_ticks > 0 else VISION_RADIUS
+
+    @property
+    def items(self):
+        """Предмети в рюкзаку тільки для читання."""
+        return tuple(self.__inventory)
+
+    def can_see(self, pos, radius=None):
         """Чи потрапляє клітинка в коло огляду навколо гравця."""
+        if radius is None:
+            radius = self.vision_radius
         px, py = self.pos
         x, y = pos
         return (x - px) ** 2 + (y - py) ** 2 <= radius ** 2
 
-    def reveal_around(self, maze, radius=VISION_RADIUS):
+    def reveal_around(self, maze, radius=None):
         """Відкриває клітинки в радіусі огляду та зберігає їх у visited."""
+        if radius is None:
+            radius = self.vision_radius
         px, py = self.pos
         for dy in range(-radius, radius + 1):
             for dx in range(-radius, radius + 1):
@@ -546,15 +721,36 @@ class Player:
         self.steps += 1
 
     def collect(self, item):
-        self.__inventory.add(item)
+        """Кладе ключ у кишеню або активний предмет у рюкзак (до MAX_INVENTORY)."""
+        if item == "ключ":
+            self.__has_key = True
+            return True
+        if len(self.__inventory) >= MAX_INVENTORY:
+            return False
+        self.__inventory.append(item)
+        return True
+
+    def consume_item(self, item):
+        """Використовує один предмет із рюкзака. Повертає True, якщо він був."""
+        if item not in self.__inventory:
+            return False
+        self.__inventory.remove(item)
+        return True
+
+    def count_item(self, item):
+        return self.__inventory.count(item)
+
+    def tick_effects(self):
+        if self.torch_ticks > 0:
+            self.torch_ticks -= 1
 
     def has(self, item):
-        return item in self.__inventory
+        return self.__has_key if item == "ключ" else item in self.__inventory
 
     def start_level(self, pos, maze=None):
-        """Новий рівень: інвентар і відкриті клітинки скидаються, бали й кроки — ні."""
+        """Новий рівень: ключ і відкриті клітинки скидаються; рюкзак, бали й кроки лишаються."""
         self.pos = pos
-        self.__inventory.clear()
+        self.__has_key = False
         self.visited = {pos}
         if maze is not None:
             self.reveal_around(maze)
@@ -577,6 +773,8 @@ class Game:
         self.total_levels = 1 if custom_file else total_levels
         self.level_index = level_index
         self.outcome = None  # None, "win" або "lose"
+        self.freeze_ticks = 0
+        self.last_direction = (0, 0)
         self.maze = None
         self._load_level()
 
@@ -598,6 +796,7 @@ class Game:
     def move(self, direction):
         """Один хід гравця. Повертає список повідомлень."""
         dx, dy = direction
+        self.last_direction = direction
         x, y = self.player.pos
         new_pos = (x + dx, y + dy)
 
@@ -610,10 +809,30 @@ class Game:
             return [message] if message else []
 
         self.player.move_to(new_pos)
-        self.player.reveal_around(self.maze)
         self.player.score += tile.points
         message = tile.on_enter(self, new_pos)
+
+        # Після кроку зменшуємо час дії активних ефектів і оновлюємо туман війни
+        self.player.tick_effects()
+        if self.freeze_ticks > 0:
+            self.freeze_ticks -= 1
+        self.player.reveal_around(self.maze)
+
         return [message] if message else []
+
+    def use_item(self, item_name):
+        """Застосовує активний предмет із рюкзака: 'факел' або 'заморозка'."""
+        if not self.player.consume_item(item_name):
+            return f"У рюкзаку немає предмета «{item_name}»."
+
+        if item_name == "факел":
+            self.player.torch_ticks += TORCH_DURATION
+            self.player.reveal_around(self.maze)
+            return f"Факел запалено! Огляд {TORCH_VISION_RADIUS} на {self.player.torch_ticks} кроків."
+        if item_name == "заморозка":
+            self.freeze_ticks += FREEZE_DURATION
+            return f"Заморозку активовано на {self.freeze_ticks} кроків!"
+        return None
 
     def complete_level(self):
         """Гравець дійшов до виходу: наступний рівень або перемога."""
@@ -654,6 +873,7 @@ class Game:
             "level_index": self.level_index,
             "custom_file": self.custom_file,
             "total_levels": self.total_levels,
+            "freeze_ticks": self.freeze_ticks,
         }
         with open(path, "wb") as f:
             pickle.dump(saves, f)
@@ -673,6 +893,7 @@ class Game:
         self.player, self.maze, self.level_index = player, maze, level_index
         self.custom_file = state.get("custom_file", self.custom_file)
         self.total_levels = state.get("total_levels", self.total_levels)
+        self.freeze_ticks = state.get("freeze_ticks", 0)
         self.outcome = None
         return "Гру завантажено."
 
@@ -735,7 +956,7 @@ def load_records(path):
 
 
 def load_progress(path):
-    """Читає прогрес: {ім'я: 'DONE' або кортеж (індекс_рівня, бали, кроки)}."""
+    """Читає прогрес: {ім'я: 'DONE' або (рівень, бали, кроки, предмети)}."""
     if not os.path.exists(path):
         return {}
     with open(path, "r", encoding="utf-8") as f:
@@ -746,21 +967,29 @@ def load_progress(path):
         if status == COMPLETED_STATUS:
             progress[name] = COMPLETED_STATUS
         else:
-            parts = [int(p) for p in status.split(",")]
-            lvl = parts[0]
-            score = parts[1] if len(parts) > 1 else 0
-            steps = parts[2] if len(parts) > 2 else 0
-            progress[name] = (lvl, score, steps)
+            parts = status.split(",")
+            lvl = int(parts[0])
+            score = int(parts[1]) if len(parts) > 1 else 0
+            steps = int(parts[2]) if len(parts) > 2 else 0
+            items = tuple(i for i in parts[3].split("|") if i) if len(parts) > 3 and parts[3] else ()
+            progress[name] = (lvl, score, steps, items)
     return progress
 
 
-def save_progress(path, name, status, score=0, steps=0):
-    """Оновлює прогрес гравця ('DONE' або 'рівень,бали,кроки') і перезаписує файл."""
+def save_progress(path, name, status, score=0, steps=0, items=()):
+    """Оновлює прогрес гравця ('DONE' або 'рівень,бали,кроки,предмети') і перезаписує файл."""
     progress = load_progress(path)
-    progress[name] = COMPLETED_STATUS if status == COMPLETED_STATUS else (status, score, steps)
+    if status == COMPLETED_STATUS:
+        progress[name] = COMPLETED_STATUS
+    else:
+        progress[name] = (status, score, steps, tuple(items))
     with open(path, "w", encoding="utf-8") as f:
         for player, value in progress.items():
-            text = value if value == COMPLETED_STATUS else ",".join(str(v) for v in value)
+            if value == COMPLETED_STATUS:
+                text = COMPLETED_STATUS
+            else:
+                lvl, sc, st, it = value
+                text = f"{lvl},{sc},{st},{'|'.join(it)}"
             f.write(f"{player}={text}\n")
 
 
@@ -771,20 +1000,29 @@ class ConsoleRenderer:
 
     PLAYER_VIEW = "😎"
     END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Пастка! Ти програв 💀"}
-    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L", "M", "C"}
+    ACTIONS = set(DIRECTIONS) | {"Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
 
     def draw(self, game, last_action=None):
         os.system("cls" if os.name == "nt" else "clear")
         player = game.player
 
         explored_pct = len(player.visited) * 100 // len(game.maze)
-        labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Ключів на карті", "Хід")
+        torches = player.count_item("факел")
+        freezes = player.count_item("заморозка")
+        bag_info = f"Ф:{torches} З:{freezes} ({len(player.items)}/{MAX_INVENTORY})"
+        effects = []
+        if player.torch_ticks > 0:
+            effects.append(f"Факел:{player.torch_ticks}")
+        if game.freeze_ticks > 0:
+            effects.append(f"Лід:{game.freeze_ticks}")
+
+        labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Рюкзак", "Хід")
         values = (
             f"{game.level_index + 1}/{game.total_levels}",
             player.steps,
             f"{explored_pct}%",
             player.score,
-            game.keys_left(),
+            bag_info + (f" [{' '.join(effects)}]" if effects else ""),
             last_action or "-",
         )
         print(" | ".join(f"{label}: {value}" for label, value in zip(labels, values)))
@@ -799,7 +1037,7 @@ class ConsoleRenderer:
                     chars.append(str(tile))
                 elif pos in player.visited:
                     # Пам'ять карти за межами світла факела
-                    if tile.symbol in ("K", "D", "E", "X"):
+                    if tile.symbol in ("K", "D", "E", "X", "O", "T", "*"):
                         chars.append(str(tile))
                     elif tile.symbol == "#":
                         chars.append("▒▒")
@@ -811,10 +1049,10 @@ class ConsoleRenderer:
 
     def ask_action(self):
         while True:
-            action = input("Куди йдемо? (W/A/S/D), P — зберегти, L — завантажити, C — експорт карти, M — GUI, Q — вихід: ").strip().upper()
+            action = input("Хід (W/A/S/D), 1/F — факел, 2/Z — заморозка, P/L — сейв, C — експорт, M — GUI, Q — вихід: ").strip().upper()
             if action in self.ACTIONS:
                 return action
-            print("Помилка! Тільки W, A, S, D, P, L, C (експорт), M (GUI) або Q.")
+            print("Помилка! Тільки W, A, S, D, 1/F, 2/Z, P, L, C, M або Q.")
 
     def ask_mode(self):
         """Вибір інтерфейсу на старті: консоль або вікно Pygame."""
@@ -830,6 +1068,19 @@ class ConsoleRenderer:
                 print("Цей нік вже пройшов гру і зарезервований! Введи інше ім'я.")
                 continue
             return name
+
+    def ask_continue_or_restart(self, level_num, score, steps):
+        """Питає, чи почати заново з 1-го рівня, чи продовжити зі збереженого рівня."""
+        while True:
+            choice = input(
+                f"Знайдено прогрес: рівень {level_num} (бали: {score}, кроки: {steps}). "
+                f"(1 — З 1-го рівня, 2 — Продовжити з рівня {level_num}): "
+            ).strip()
+            if choice == "1":
+                return False
+            if choice == "2":
+                return True
+            print("Введи 1 або 2.")
 
     def ask_yes(self, question):
         return input(f"{question} (Y — так, інше — ні): ").strip().upper() == "Y"
@@ -892,11 +1143,22 @@ def run_console_session(game, ui):
             messages = [game.load(SAVE_FILE)]
         elif action == "C":
             messages = [game.export_level()]
+        elif action in ("1", "F"):
+            messages = [game.use_item("факел")]
+        elif action in ("2", "Z"):
+            messages = [game.use_item("заморозка")]
         else:
             level_before = game.level_index
             messages = game.move(DIRECTIONS[action])
             if game.level_index != level_before:
-                save_progress(PROGRESS_FILE, game.player.name, game.level_index, game.player.score, game.player.steps)
+                save_progress(
+                    PROGRESS_FILE,
+                    game.player.name,
+                    game.level_index,
+                    game.player.score,
+                    game.player.steps,
+                    game.player.items,
+                )
         ui.notify(messages)
     return "over"
 
@@ -932,10 +1194,14 @@ def main(start_gui=False):
         saved_status = progress.get(name)
         if isinstance(saved_status, tuple) and saved_status[0] > 0:
             saved_level = min(saved_status[0], total_levels - 1)
-            if ui.ask_yes(f"Продовжити з рівня {saved_level + 1}?"):
+            if ui.ask_continue_or_restart(saved_level + 1, saved_status[1], saved_status[2]):
                 level_index = saved_level
                 player.score = saved_status[1]
                 player.steps = saved_status[2]
+                for item in saved_status[3]:
+                    player.collect(item)
+            else:
+                save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
 
     game = Game(player, custom_file=custom_file, level_index=level_index, total_levels=total_levels)
 
@@ -958,7 +1224,9 @@ def main(start_gui=False):
                 game,
                 DIRECTIONS,
                 SAVE_FILE,
-                on_level_change=lambda g: save_progress(PROGRESS_FILE, g.player.name, g.level_index, g.player.score, g.player.steps),
+                on_level_change=lambda g: save_progress(
+                    PROGRESS_FILE, g.player.name, g.level_index, g.player.score, g.player.steps, g.player.items
+                ),
             )
             if result == "switch":
                 gui_ui.close()

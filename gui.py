@@ -26,6 +26,13 @@ COLORS = {
     "door_frame": (214, 148, 72),
     "trap": (205, 60, 75),
     "exit": (50, 200, 120),
+    "portal": (178, 92, 255),
+    "portal_core": (235, 195, 255),
+    "cracked": (118, 98, 72),
+    "ice": (115, 195, 235),
+    "ice_shine": (210, 244, 255),
+    "torch": (255, 165, 55),
+    "freeze": (110, 225, 255),
     "text": (235, 240, 248),
     "muted": (195, 206, 225),
     "notice_bg": (45, 72, 110),
@@ -67,11 +74,16 @@ class PygameRenderer:
         self.fog_mask = pygame.Surface((self.tile_size, self.tile_size), pygame.SRCALPHA)
         self.fog_mask.fill((10, 12, 18, 155))
 
-        # М'яке світіння факела навколо гравця під VISION_RADIUS = 4
-        glow_r = self.tile_size * 4
-        self.torch_glow = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
-        for radius, alpha in ((glow_r, 12), (int(glow_r * 0.72), 18), (int(glow_r * 0.42), 24)):
-            pygame.draw.circle(self.torch_glow, (255, 210, 120, alpha), (glow_r, glow_r), radius)
+        # М'яке світіння факела навколо гравця (звичайне 4 клітинки та посилене 7 клітинок)
+        self.torch_glow = self._make_glow(self.tile_size * 4)
+        self.torch_glow_big = self._make_glow(self.tile_size * 7)
+
+    @staticmethod
+    def _make_glow(glow_r):
+        surf = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
+        for radius, alpha in ((glow_r, 10), (int(glow_r * 0.72), 16), (int(glow_r * 0.42), 22)):
+            pygame.draw.circle(surf, (255, 210, 120, alpha), (glow_r, glow_r), radius)
+        return surf
 
     def _camera_offset(self, game, view_w, view_h):
         """Рахує зсув камери, щоб гравець тримався в центрі вікна."""
@@ -129,16 +141,44 @@ class PygameRenderer:
                 pygame.draw.rect(self.screen, COLORS["exit"], inner, 3, border_radius=6)
                 core = rect.inflate(-s // 2, -s // 2)
                 pygame.draw.rect(self.screen, COLORS["exit"], core, border_radius=4)
+            elif symbol == "O":
+                # Портал: фіолетові концентричні кільця
+                pygame.draw.circle(self.screen, COLORS["portal"], (cx, cy), max(6, s // 3), 3)
+                pygame.draw.circle(self.screen, COLORS["portal_core"], (cx, cy), max(3, s // 6), 2)
+            elif symbol == "~":
+                # Крихка підлога: тріщини на плитці
+                m = max(4, s // 6)
+                pygame.draw.line(self.screen, COLORS["cracked"], (rect.left + m, rect.top + m), (cx, cy), 2)
+                pygame.draw.line(self.screen, COLORS["cracked"], (cx, cy), (rect.right - m, cy + m), 2)
+                pygame.draw.line(self.screen, COLORS["cracked"], (cx, cy), (rect.left + m, rect.bottom - m), 2)
+            elif symbol == "=":
+                # Лід: блакитна поверхня з білими відблисками
+                inner = rect.inflate(-4, -4)
+                pygame.draw.rect(self.screen, COLORS["ice"], inner, border_radius=4)
+                pygame.draw.line(self.screen, COLORS["ice_shine"], (inner.left + 5, inner.top + 8), (inner.left + s // 3, inner.top + 5), 2)
+                pygame.draw.line(self.screen, COLORS["ice_shine"], (cx, cy + 4), (inner.right - 6, inner.bottom - 7), 2)
+            elif symbol == "T":
+                # Факел: руків'я + полум'я
+                pygame.draw.line(self.screen, COLORS["door_frame"], (cx, cy), (cx, cy + s // 4), 4)
+                pygame.draw.circle(self.screen, COLORS["torch"], (cx, cy - s // 10), max(4, s // 6))
+                pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - s // 10), max(2, s // 11))
+            elif symbol == "*":
+                # Кристал заморозки: ромб + сніжинка
+                r = max(5, s // 4)
+                pts = [(cx, cy - r), (cx + r - 2, cy), (cx, cy + r), (cx - r + 2, cy)]
+                pygame.draw.polygon(self.screen, COLORS["freeze"], pts)
+                pygame.draw.polygon(self.screen, COLORS["ice_shine"], pts, 2)
 
         if in_memory:
             self.screen.blit(self.fog_mask, rect.topleft)
 
-    def _draw_player(self, rect):
+    def _draw_player(self, rect, torch_active=False):
         """Малює аватар гравця в межах клітинки."""
         r = max(6, self.tile_size // 3)
         cx, cy = rect.center
-        glow_half = self.torch_glow.get_width() // 2
-        self.screen.blit(self.torch_glow, (cx - glow_half, cy - glow_half))
+        glow = self.torch_glow_big if torch_active else self.torch_glow
+        glow_half = glow.get_width() // 2
+        self.screen.blit(glow, (cx - glow_half, cy - glow_half))
         pygame.draw.circle(self.screen, COLORS["player"], (cx, cy), r)
         pygame.draw.circle(self.screen, COLORS["player_edge"], (cx, cy), r, 2)
         eye_dx = max(3, r // 3)
@@ -177,20 +217,31 @@ class PygameRenderer:
                     player_rect = rect
 
         if player_rect is not None:
-            self._draw_player(player_rect)
+            self._draw_player(player_rect, torch_active=player.torch_ticks > 0)
         self.screen.set_clip(None)
 
         # Верхня панель статусу (HUD)
         pygame.draw.rect(self.screen, COLORS["panel"], (0, 0, width, HUD_HEIGHT))
         pygame.draw.line(self.screen, COLORS["border"], (0, HUD_HEIGHT - 1), (width, HUD_HEIGHT - 1), 2)
 
-        key_state = "Є" if player.has("ключ") else "Немає"
+        key_state = "Є" if player.has("ключ") else "-"
         explored_pct = len(player.visited) * 100 // len(game.maze)
+        torches = player.count_item("факел")
+        freezes = player.count_item("заморозка")
+        bag_info = f"Рюкзак({len(player.items)}/3): Ф:{torches} З:{freezes}"
+        effects = []
+        if player.torch_ticks > 0:
+            effects.append(f"Світло:{player.torch_ticks}")
+        if game.freeze_ticks > 0:
+            effects.append(f"Замор:{game.freeze_ticks}")
+        fx_str = f"  |  {' '.join(effects)}" if effects else ""
+
         top_text = (
-            f"{player.name}  |  Рівень: {game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
-            f"  |  Кроків: {player.steps}  |  Відкрито: {explored_pct}%  |  Бали: {player.score}  |  Ключ: {key_state}"
+            f"{player.name}  |  Рів:{game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
+            f"  |  Кроки:{player.steps}  |  Відкр:{explored_pct}%  |  Бали:{player.score}"
+            f"  |  Ключ:{key_state}  |  {bag_info}{fx_str}"
         )
-        hud_surf = self.font_bold.render(top_text, True, COLORS["text"])
+        hud_surf = self.font.render(top_text, True, COLORS["text"])
         self.screen.blit(hud_surf, (PADDING, (HUD_HEIGHT - hud_surf.get_height()) // 2))
 
         # Нижня панель: або останнє повідомлення, або підказка клавіш
@@ -204,7 +255,7 @@ class PygameRenderer:
             msg_surf = self.font.render(notice, True, COLORS["text"])
             self.screen.blit(msg_surf, (banner.x + 12, banner.y + (banner.height - msg_surf.get_height()) // 2))
         else:
-            hint = "WASD / Стрілки — хід   |   P — зберегти   |   L — завантажити   |   C — експорт карти   |   M — консоль   |   Q/Esc — вихід"
+            hint = "WASD/Стрілки — хід  |  1/F — факел  |  2/Z — заморозка  |  P/L — сейв  |  C — експорт  |  M — консоль  |  Q — вихід"
             hint_surf = self.font_small.render(hint, True, COLORS["muted"])
             self.screen.blit(hint_surf, ((width - hint_surf.get_width()) // 2, footer_y + (FOOTER_HEIGHT - hint_surf.get_height()) // 2))
 
@@ -241,6 +292,10 @@ class PygameRenderer:
                     notice = game.load(save_file)
                 elif event.key == pygame.K_c:
                     notice = game.export_level()
+                elif event.key in (pygame.K_1, pygame.K_f):
+                    notice = game.use_item("факел")
+                elif event.key in (pygame.K_2, pygame.K_z):
+                    notice = game.use_item("заморозка")
                 elif event.key in KEY_TO_ACTION:
                     action = KEY_TO_ACTION[event.key]
                     level_before = game.level_index
