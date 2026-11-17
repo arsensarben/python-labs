@@ -17,12 +17,18 @@ def save_result(path, **stats):
 
 
 def load_records(path):
-    """Читає файл результатів у список словників."""
+    """Читає файл результатів у список словників, ігноруючи пошкоджені рядки."""
     if not os.path.exists(path):
         return []
     with open(path, "r", encoding="utf-8") as f:
         lines = [line.strip() for line in f if line.strip()]
-    return [dict(part.split("=", 1) for part in line.split(";")) for line in lines]
+    records = []
+    for line in lines:
+        parts = line.split(";")
+        if any("=" not in part for part in parts):
+            continue
+        records.append(dict(part.split("=", 1) for part in parts))
+    return records
 
 
 def load_progress(path):
@@ -33,14 +39,19 @@ def load_progress(path):
         lines = [line.strip() for line in f if line.strip()]
     progress = {}
     for line in lines:
+        if "=" not in line:
+            continue
         name, status = line.split("=", 1)
         if status == COMPLETED_STATUS:
             progress[name] = COMPLETED_STATUS
         else:
             parts = status.split(",")
-            lvl = int(parts[0])
-            score = int(parts[1]) if len(parts) > 1 else 0
-            steps = int(parts[2]) if len(parts) > 2 else 0
+            try:
+                lvl = int(parts[0])
+                score = int(parts[1]) if len(parts) > 1 else 0
+                steps = int(parts[2]) if len(parts) > 2 else 0
+            except ValueError:
+                continue
             items = tuple(i for i in parts[3].split("|") if i) if len(parts) > 3 and parts[3] else ()
             progress[name] = (lvl, score, steps, items)
     return progress

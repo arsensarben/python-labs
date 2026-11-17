@@ -423,6 +423,12 @@ class Game:
         if not isinstance(player, Player) or not isinstance(maze, Maze):
             return f"Збереження для '{self.player.name}' не знайдено або пошкоджене."
 
+        saved_custom = state.get("custom_file")
+        norm_saved = os.path.normpath(saved_custom) if saved_custom else None
+        norm_current = os.path.normpath(self.custom_file) if self.custom_file else None
+        if norm_saved != norm_current:
+            return "Збереження належить іншій карті або сюжетній грі."
+
         if not hasattr(maze, "enemies"):
             maze.enemies = []
         for enemy in maze.enemies:
@@ -463,19 +469,24 @@ class Game:
             f.write("\n".join(lines) + "\n")
         return f"Карту збережено у {path}"
 
-    def delete_save(self, path):
-        """Видаляє збереження поточного гравця після завершення гри."""
+    @classmethod
+    def delete_save_for(cls, path, player_name):
+        """Видаляє збереження заданого гравця з файлу savegame.pkl."""
         if not os.path.exists(path):
             return
-        saves = self._load_all_saves(path)
-        if self.player.name not in saves:
+        saves = cls._load_all_saves(path)
+        if player_name not in saves:
             return
-        del saves[self.player.name]
+        del saves[player_name]
         if saves:
             with open(path, "wb") as f:
                 pickle.dump(saves, f)
         else:
             os.remove(path)
+
+    def delete_save(self, path):
+        """Видаляє збереження поточного гравця після завершення гри."""
+        self.delete_save_for(path, self.player.name)
 
     def __repr__(self):
         return f"Game(level={self.level_index + 1}/{self.total_levels}, outcome={self.outcome!r})"

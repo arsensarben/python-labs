@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.png" alt="Shadow Labyrinth: The Labyrinth of Theseus" width="100%">
+  <img src="assets/banner.png" alt="Shadow Maze: The Labyrinth of Theseus" width="100%">
 </p>
 
 # 🗝️ Shadow Maze: Лабіринт Тезея (*The Labyrinth of Theseus*)

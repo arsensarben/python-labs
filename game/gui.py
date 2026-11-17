@@ -433,12 +433,12 @@ class PygameRenderer:
             effects.append(f"Світ:{player.torch_ticks}")
         if game.freeze_ticks > 0:
             effects.append(f"Лід:{game.freeze_ticks}")
-        fx_str = f"  |  {' '.join(effects)}" if effects else ""
+        fx_str = f" | {' '.join(effects)}" if effects else ""
 
         top_text = (
-            f"{player.name}  |  Рів:{game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
-            f"  |  Кроки:{player.steps}  |  Відкр:{explored_pct}%  |  Бали:{player.score}"
-            f"  |  Ключ:{key_state}  |  Вороги:{alive_enemies}  |  {bag_info}{fx_str}"
+            f"{player.name} | Рів:{game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
+            f" | Кроки:{player.steps} | Відкр:{explored_pct}% | Бали:{player.score}"
+            f" | Ключ:{key_state} | Вороги:{alive_enemies} | {bag_info}{fx_str}"
         )
         hud_surf = self.font.render(top_text, True, COLORS["text"])
         self.screen.blit(hud_surf, (PADDING, (HUD_HEIGHT - hud_surf.get_height()) // 2))

@@ -67,7 +67,7 @@ class ConsoleRenderer:
                         chars.append(str(tile))
                 elif pos in player.visited:
                     # Пам'ять карти за межами світла факела (ворогів у темряві не видно)
-                    if tile.symbol in ("K", "D", "E", "X", "O", "T", "*"):
+                    if tile.symbol in ("K", "D", "E", "X", "O", "~", "=", "T", "*"):
                         chars.append(str(tile))
                     elif tile.symbol == "#":
                         chars.append("▒▒")
@@ -219,7 +219,7 @@ def main(start_gui=False):
         return
 
     progress = load_progress(PROGRESS_FILE)
-    reserved = {player for player, status in progress.items() if status == COMPLETED_STATUS}
+    reserved = set() if custom_file else {player for player, status in progress.items() if status == COMPLETED_STATUS}
     name = ui.ask_name(reserved)
 
     total_levels = 1 if custom_file else TOTAL_LEVELS
@@ -237,6 +237,7 @@ def main(start_gui=False):
                     player.collect(item)
             else:
                 save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
+                Game.delete_save_for(SAVE_FILE, name)
 
     game = Game(player, custom_file=custom_file, level_index=level_index, total_levels=total_levels)
 
