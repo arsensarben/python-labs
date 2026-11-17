@@ -1,21 +1,24 @@
 import pygame
 
-# Налаштування вікна та кольорова палітра темного підземелля
-MIN_WINDOW_WIDTH = 640
+# Фіксований стартовий розмір вікна (розтягується мишкою або кнопкою "Розгорнути")
+DEFAULT_WINDOW_WIDTH = 960
+DEFAULT_WINDOW_HEIGHT = 640
+TILE_SIZE = 44
 HUD_HEIGHT = 64
 FOOTER_HEIGHT = 56
 PADDING = 20
 
 COLORS = {
-    "bg": (18, 20, 28),
+    "bg": (14, 16, 24),
+    "fog_unknown": (10, 12, 18),
     "panel": (26, 29, 40),
     "border": (55, 62, 82),
-    "wall": (52, 58, 78),
-    "wall_light": (72, 80, 106),
+    "wall": (56, 62, 84),
+    "wall_light": (78, 86, 114),
     "wall_shadow": (34, 38, 52),
-    "floor": (27, 31, 43),
-    "floor_visited": (35, 41, 58),
-    "grid": (33, 38, 52),
+    "floor": (29, 34, 48),
+    "floor_visited": (36, 42, 60),
+    "grid": (34, 39, 54),
     "player": (66, 198, 255),
     "player_edge": (220, 248, 255),
     "key": (245, 197, 66),
@@ -42,7 +45,7 @@ KEY_TO_ACTION = {
 
 
 class PygameRenderer:
-    """Графічний інтерфейс гри на pygame-ce. Працює поверх готового об'єкта Game."""
+    """Графічний інтерфейс гри на pygame-ce з камерою та туманом війни."""
 
     def __init__(self):
         pygame.init()
@@ -52,22 +55,45 @@ class PygameRenderer:
         self.font_big = pygame.font.SysFont("segoeui,arial,dejavusans", 34, bold=True)
         self.font_small = pygame.font.SysFont("segoeui,arial,dejavusans", 15)
         self.clock = pygame.time.Clock()
-        self.screen = None
-        self.tile_size = 44
-        self.board_size = None
+        self.tile_size = TILE_SIZE
 
-    def _ensure_window(self, maze):
-        """Підбирає розмір клітинок і вікна під поточний лабіринт."""
-        size = (maze.width, maze.height)
-        if self.screen is not None and self.board_size == size:
-            return
-        self.board_size = size
-        self.tile_size = max(24, min(48, 860 // maze.width, 520 // maze.height))
-        width = max(MIN_WINDOW_WIDTH, maze.width * self.tile_size + PADDING * 2)
-        height = HUD_HEIGHT + maze.height * self.tile_size + FOOTER_HEIGHT + PADDING
-        self.screen = pygame.display.set_mode((width, height))
+        # Вікно створюється один раз із pygame.RESIZABLE — не стрибає між рівнями
+        self.screen = pygame.display.set_mode(
+            (DEFAULT_WINDOW_WIDTH, DEFAULT_WINDOW_HEIGHT),
+            pygame.RESIZABLE,
+        )
 
-    def _draw_tile(self, symbol, rect, is_visited):
+        # Напівпрозора маска для клітинок у "пам'яті карти" (поза світлом факела)
+        self.fog_mask = pygame.Surface((self.tile_size, self.tile_size), pygame.SRCALPHA)
+        self.fog_mask.fill((10, 12, 18, 155))
+
+        # М'яке світіння факела навколо гравця
+        glow_r = self.tile_size * 3
+        self.torch_glow = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
+        for radius, alpha in ((glow_r, 12), (int(glow_r * 0.72), 18), (int(glow_r * 0.42), 24)):
+            pygame.draw.circle(self.torch_glow, (255, 210, 120, alpha), (glow_r, glow_r), radius)
+
+    def _camera_offset(self, game, view_w, view_h):
+        """Рахує зсув камери, щоб гравець тримався в центрі вікна."""
+        board_w = game.maze.width * self.tile_size
+        board_h = game.maze.height * self.tile_size
+        px, py = game.player.pos
+
+        if board_w <= view_w:
+            cam_x = (board_w - view_w) // 2
+        else:
+            target_x = px * self.tile_size + self.tile_size // 2 - view_w // 2
+            cam_x = max(0, min(target_x, board_w - view_w))
+
+        if board_h <= view_h:
+            cam_y = (board_h - view_h) // 2
+        else:
+            target_y = py * self.tile_size + self.tile_size // 2 - view_h // 2
+            cam_y = max(0, min(target_y, board_h - view_h))
+
+        return cam_x, cam_y
+
+    def _draw_tile(self, symbol, rect, in_memory):
         """Малює одну клітинку лабіринту відповідно до її символу."""
         s = self.tile_size
 
@@ -76,41 +102,43 @@ class PygameRenderer:
             pygame.draw.line(self.screen, COLORS["wall_light"], rect.topleft, rect.topright, 2)
             pygame.draw.line(self.screen, COLORS["wall_light"], rect.topleft, rect.bottomleft, 2)
             pygame.draw.line(self.screen, COLORS["wall_shadow"], rect.bottomleft, rect.bottomright, 2)
-            return
+        else:
+            floor_color = COLORS["floor_visited"] if in_memory else COLORS["floor"]
+            pygame.draw.rect(self.screen, floor_color, rect)
+            pygame.draw.rect(self.screen, COLORS["grid"], rect, 1)
 
-        # Базова підлога (відвідані клітинки злегка підсвічені)
-        floor_color = COLORS["floor_visited"] if is_visited else COLORS["floor"]
-        pygame.draw.rect(self.screen, floor_color, rect)
-        pygame.draw.rect(self.screen, COLORS["grid"], rect, 1)
+            cx, cy = rect.center
+            if symbol == "K":
+                r = max(4, s // 6)
+                pygame.draw.circle(self.screen, COLORS["key"], (cx - s // 6, cy), r, 3)
+                pygame.draw.line(self.screen, COLORS["key"], (cx - s // 6 + r, cy), (cx + s // 4, cy), 3)
+                pygame.draw.line(self.screen, COLORS["key"], (cx + s // 6, cy), (cx + s // 6, cy + s // 6), 3)
+                pygame.draw.line(self.screen, COLORS["key"], (cx + s // 4, cy), (cx + s // 4, cy + s // 6), 3)
+            elif symbol == "D":
+                inner = rect.inflate(-s // 6, -s // 6)
+                pygame.draw.rect(self.screen, COLORS["door"], inner, border_radius=4)
+                pygame.draw.rect(self.screen, COLORS["door_frame"], inner, 2, border_radius=4)
+                pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - 2), max(3, s // 10))
+                pygame.draw.rect(self.screen, COLORS["key"], (cx - 2, cy, 4, max(4, s // 6)))
+            elif symbol == "X":
+                m = max(6, s // 4)
+                pygame.draw.line(self.screen, COLORS["trap"], (rect.left + m, rect.top + m), (rect.right - m, rect.bottom - m), 3)
+                pygame.draw.line(self.screen, COLORS["trap"], (rect.right - m, rect.top + m), (rect.left + m, rect.bottom - m), 3)
+            elif symbol == "E":
+                inner = rect.inflate(-s // 5, -s // 5)
+                pygame.draw.rect(self.screen, COLORS["exit"], inner, 3, border_radius=6)
+                core = rect.inflate(-s // 2, -s // 2)
+                pygame.draw.rect(self.screen, COLORS["exit"], core, border_radius=4)
 
-        cx, cy = rect.center
-        if symbol == "K":
-            # Ключ: кільце + стрижень + зубці
-            r = max(4, s // 6)
-            pygame.draw.circle(self.screen, COLORS["key"], (cx - s // 6, cy), r, 3)
-            pygame.draw.line(self.screen, COLORS["key"], (cx - s // 6 + r, cy), (cx + s // 4, cy), 3)
-            pygame.draw.line(self.screen, COLORS["key"], (cx + s // 6, cy), (cx + s // 6, cy + s // 6), 3)
-            pygame.draw.line(self.screen, COLORS["key"], (cx + s // 4, cy), (cx + s // 4, cy + s // 6), 3)
-        elif symbol == "D":
-            inner = rect.inflate(-s // 6, -s // 6)
-            pygame.draw.rect(self.screen, COLORS["door"], inner, border_radius=4)
-            pygame.draw.rect(self.screen, COLORS["door_frame"], inner, 2, border_radius=4)
-            pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - 2), max(3, s // 10))
-            pygame.draw.rect(self.screen, COLORS["key"], (cx - 2, cy, 4, max(4, s // 6)))
-        elif symbol == "X":
-            m = max(6, s // 4)
-            pygame.draw.line(self.screen, COLORS["trap"], (rect.left + m, rect.top + m), (rect.right - m, rect.bottom - m), 3)
-            pygame.draw.line(self.screen, COLORS["trap"], (rect.right - m, rect.top + m), (rect.left + m, rect.bottom - m), 3)
-        elif symbol == "E":
-            inner = rect.inflate(-s // 5, -s // 5)
-            pygame.draw.rect(self.screen, COLORS["exit"], inner, 3, border_radius=6)
-            core = rect.inflate(-s // 2, -s // 2)
-            pygame.draw.rect(self.screen, COLORS["exit"], core, border_radius=4)
+        if in_memory:
+            self.screen.blit(self.fog_mask, rect.topleft)
 
     def _draw_player(self, rect):
         """Малює аватар гравця в межах клітинки."""
         r = max(6, self.tile_size // 3)
         cx, cy = rect.center
+        glow_half = self.torch_glow.get_width() // 2
+        self.screen.blit(self.torch_glow, (cx - glow_half, cy - glow_half))
         pygame.draw.circle(self.screen, COLORS["player"], (cx, cy), r)
         pygame.draw.circle(self.screen, COLORS["player_edge"], (cx, cy), r, 2)
         eye_dx = max(3, r // 3)
@@ -120,40 +148,50 @@ class PygameRenderer:
         pygame.draw.circle(self.screen, COLORS["bg"], (cx + eye_dx, cy - eye_dy), eye_r)
 
     def _draw_frame(self, game, notice=None):
-        """Повне перемалювання вікна: HUD + поле + підказка/повідомлення."""
-        self._ensure_window(game.maze)
+        """Повне перемалювання вікна: HUD + видима частина карти + підказка/повідомлення."""
         width, height = self.screen.get_size()
-        self.screen.fill(COLORS["bg"])
+        self.screen.fill(COLORS["fog_unknown"])
+
+        view_h = max(1, height - HUD_HEIGHT - FOOTER_HEIGHT)
+        cam_x, cam_y = self._camera_offset(game, width, view_h)
+        player = game.player
+
+        # Малюємо лише клітинки, які поміщаються у вікно камери
+        self.screen.set_clip(pygame.Rect(0, HUD_HEIGHT, width, view_h))
+        player_rect = None
+        for y, row in enumerate(game.maze.grid):
+            sy = HUD_HEIGHT + y * self.tile_size - cam_y
+            if sy + self.tile_size < HUD_HEIGHT or sy > HUD_HEIGHT + view_h:
+                continue
+            for x, tile in enumerate(row):
+                sx = x * self.tile_size - cam_x
+                if sx + self.tile_size < 0 or sx > width:
+                    continue
+                pos = (x, y)
+                if pos not in player.visited:
+                    continue
+                rect = pygame.Rect(sx, sy, self.tile_size, self.tile_size)
+                in_sight = player.can_see(pos)
+                self._draw_tile(tile.symbol, rect, in_memory=not in_sight)
+                if pos == player.pos:
+                    player_rect = rect
+
+        if player_rect is not None:
+            self._draw_player(player_rect)
+        self.screen.set_clip(None)
 
         # Верхня панель статусу (HUD)
         pygame.draw.rect(self.screen, COLORS["panel"], (0, 0, width, HUD_HEIGHT))
         pygame.draw.line(self.screen, COLORS["border"], (0, HUD_HEIGHT - 1), (width, HUD_HEIGHT - 1), 2)
 
-        player = game.player
         key_state = "Є" if player.has("ключ") else "Немає"
+        explored_pct = len(player.visited) * 100 // len(game.maze)
         top_text = (
-            f"{player.name}  |  Рівень: {game.level_index + 1}/{len(game.level_files)}"
-            f"  |  Кроків: {player.steps}  |  Бали: {player.score}  |  Ключ: {key_state}"
+            f"{player.name}  |  Рівень: {game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
+            f"  |  Кроків: {player.steps}  |  Відкрито: {explored_pct}%  |  Бали: {player.score}  |  Ключ: {key_state}"
         )
         hud_surf = self.font_bold.render(top_text, True, COLORS["text"])
         self.screen.blit(hud_surf, (PADDING, (HUD_HEIGHT - hud_surf.get_height()) // 2))
-
-        # Центруємо лабіринт по горизонталі
-        board_w = game.maze.width * self.tile_size
-        offset_x = (width - board_w) // 2
-        offset_y = HUD_HEIGHT + PADDING // 2
-
-        for y, row in enumerate(game.maze.grid):
-            for x, tile in enumerate(row):
-                rect = pygame.Rect(
-                    offset_x + x * self.tile_size,
-                    offset_y + y * self.tile_size,
-                    self.tile_size,
-                    self.tile_size,
-                )
-                self._draw_tile(tile.symbol, rect, (x, y) in player.visited)
-                if (x, y) == player.pos:
-                    self._draw_player(rect)
 
         # Нижня панель: або останнє повідомлення, або підказка клавіш
         footer_y = height - FOOTER_HEIGHT
@@ -186,6 +224,8 @@ class PygameRenderer:
             for event in pygame.event.get():
                 if event.type == pygame.QUIT:
                     return "quit"
+                if event.type == pygame.VIDEORESIZE:
+                    continue
                 if event.type != pygame.KEYDOWN:
                     continue
 

@@ -1,10 +1,13 @@
 import os
 import pickle
+import random
 import sys
 from collections import deque
 from datetime import datetime
 
 LEVEL_FILES = ["level1.txt", "level2.txt", "level3.txt"]
+TOTAL_LEVELS = 10
+VISION_RADIUS = 3
 RESULTS_FILE = "results.txt"
 PROGRESS_FILE = "progress.txt"
 SAVE_FILE = "savegame.pkl"
@@ -147,6 +150,15 @@ class Maze:
         """Завантажує рівень з файлу через `Maze.from_file(path)`."""
         return load_maze(path)
 
+    @classmethod
+    def generate(cls, level_num):
+        """Генерує великий прохідний рівень під номером level_num (1..10)."""
+        width = 21 + round((level_num - 1) * 7 / 9) * 2   # від 21 до 35 (непарне для DFS)
+        height = 13 + round((level_num - 1) * 4 / 9) * 2  # від 13 до 21
+        traps = 2 + level_num
+        field = generate_level_field(width, height, traps)
+        return build_maze_from_field(field, f"generated-{level_num}")
+
     def get_tile(self, pos):
         x, y = pos
         return self.grid[y][x]
@@ -245,15 +257,11 @@ def validate_layout(field):
     return errors
 
 
-def load_maze(path):
-    """Читає рівень з файлу, перевіряє його і повертає об'єкт Maze."""
-    with open(path, "r", encoding="utf-8-sig") as f:  # utf-8-sig ігнорує BOM від Блокнота
-        lines = [line.strip() for line in f.read().splitlines() if line.strip()]
-
-    field = [list(line) for line in lines]
+def build_maze_from_field(field, source_name):
+    """Валідує символьну матрицю, створює Maze і перевіряє досяжність BFS."""
     errors = validate_layout(field)
     if errors:
-        raise ValueError(f"{path}: " + "; ".join(errors))
+        raise ValueError(f"{source_name}: " + "; ".join(errors))
 
     start = find_cells(field, "@")[0]
     grid = [
@@ -264,8 +272,122 @@ def load_maze(path):
 
     errors = maze.check_reachability()
     if errors:
-        raise ValueError(f"{path}: " + "; ".join(errors))
+        raise ValueError(f"{source_name}: " + "; ".join(errors))
     return maze
+
+
+def load_maze(path):
+    """Читає рівень з файлу, перевіряє його і повертає об'єкт Maze."""
+    with open(path, "r", encoding="utf-8-sig") as f:  # utf-8-sig ігнорує BOM від Блокнота
+        lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+
+    field = [list(line) for line in lines]
+    return build_maze_from_field(field, path)
+
+
+def _bfs_field_distances(field, start, blocked):
+    """BFS по символьній матриці: повертає {координата: відстань від start}."""
+    dist = {start: 0}
+    queue = deque([start])
+    while queue:
+        x, y = queue.popleft()
+        for dx, dy in DIRECTIONS.values():
+            nx, ny = x + dx, y + dy
+            if (nx, ny) in dist or not (0 <= ny < len(field) and 0 <= nx < len(field[0])):
+                continue
+            if field[ny][nx] in blocked:
+                continue
+            dist[(nx, ny)] = dist[(x, y)] + 1
+            queue.append((nx, ny))
+    return dist
+
+
+def generate_level_field(width, height, traps):
+    """Процедурно будує символьну матрицю лабіринту (DFS + петлі + об'єкти)."""
+    field = [["#"] * width for _ in range(height)]
+    start = (1, 1)
+    field[1][1] = "."
+    stack = [start]
+
+    # 1. Вирізаємо ідеальний лабіринт алгоритмом DFS зі стеком
+    while stack:
+        x, y = stack[-1]
+        neighbors = [
+            (x + dx * 2, y + dy * 2)
+            for dx, dy in DIRECTIONS.values()
+            if 1 <= x + dx * 2 < width - 1 and 1 <= y + dy * 2 < height - 1
+            and field[y + dy * 2][x + dx * 2] == "#"
+        ]
+        if neighbors:
+            nx, ny = random.choice(neighbors)
+            field[(y + ny) // 2][(x + nx) // 2] = "."
+            field[ny][nx] = "."
+            stack.append((nx, ny))
+        else:
+            stack.pop()
+
+    # 2. Знаходимо найвіддаленіший тупик для виходу ще до пробиття петель
+    distances = _bfs_field_distances(field, start, {"#"})
+    dead_ends = [
+        pos for pos in distances
+        if pos != start and sum(field[pos[1] + dy][pos[0] + dx] == "." for dx, dy in DIRECTIONS.values()) == 1
+    ]
+    exit_pos = max(
+        dead_ends,
+        key=lambda pos: distances[pos] + (abs(pos[0] - start[0]) + abs(pos[1] - start[1])) * 2,
+    )
+    door_pos = next(
+        (exit_pos[0] + dx, exit_pos[1] + dy)
+        for dx, dy in DIRECTIONS.values()
+        if field[exit_pos[1] + dy][exit_pos[0] + dx] == "."
+    )
+
+    # 3. Пробиваємо ~18% внутрішніх стін-перегородок, щоб утворити кільця та обходи
+    wall_candidates = [
+        (x, y)
+        for y in range(1, height - 1)
+        for x in range(1, width - 1)
+        if field[y][x] == "#" and abs(x - exit_pos[0]) + abs(y - exit_pos[1]) > 1
+        and (
+            (field[y][x - 1] == "." and field[y][x + 1] == "." and field[y - 1][x] == "#" and field[y + 1][x] == "#")
+            or (field[y - 1][x] == "." and field[y + 1][x] == "." and field[y][x - 1] == "#" and field[y][x + 1] == "#")
+        )
+    ]
+    for wx, wy in random.sample(wall_candidates, int(len(wall_candidates) * 0.18)):
+        field[wy][wx] = "."
+
+    # 4. Ставимо гравця, двері, вихід і ключ (ключ — у найдальшій доступній без дверей точці)
+    field[start[1]][start[0]] = "@"
+    field[exit_pos[1]][exit_pos[0]] = "E"
+    field[door_pos[1]][door_pos[0]] = "D"
+
+    before_door = _bfs_field_distances(field, start, {"#", "D", "E"})
+    key_candidates = [pos for pos in before_door if pos != start]
+    key_pos = max(key_candidates, key=before_door.get)
+    field[key_pos[1]][key_pos[0]] = "K"
+
+    # 5. Безпечно розставляємо пастки (перевіряємо кожну, щоб не перекрила шлях до ключа чи виходу)
+    trap_candidates = [
+        (x, y)
+        for y in range(1, height - 1)
+        for x in range(1, width - 1)
+        if field[y][x] == "." and abs(x - start[0]) + abs(y - start[1]) > 2
+    ]
+    random.shuffle(trap_candidates)
+
+    placed = 0
+    for tx, ty in trap_candidates:
+        if placed >= traps:
+            break
+        field[ty][tx] = "X"
+        ok_key = key_pos in _bfs_field_distances(field, start, {"#", "D", "X"})
+        ok_exit = exit_pos in _bfs_field_distances(field, start, {"#", "X"})
+        if ok_key and ok_exit:
+            placed += 1
+        else:
+            field[ty][tx] = "."
+
+    return field
 
 
 # ===================== Гравець =====================
@@ -291,6 +413,22 @@ class Player:
             raise ValueError("бали не можуть бути від'ємними")
         self._score = value
 
+    def can_see(self, pos, radius=VISION_RADIUS):
+        """Чи потрапляє клітинка в коло огляду навколо гравця."""
+        px, py = self.pos
+        x, y = pos
+        return (x - px) ** 2 + (y - py) ** 2 <= radius ** 2
+
+    def reveal_around(self, maze, radius=VISION_RADIUS):
+        """Відкриває клітинки в радіусі огляду та зберігає їх у visited."""
+        px, py = self.pos
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                if dx * dx + dy * dy <= radius * radius:
+                    cell = (px + dx, py + dy)
+                    if cell in maze:
+                        self.visited.add(cell)
+
     def move_to(self, pos):
         self.pos = pos
         self.visited.add(pos)
@@ -302,11 +440,13 @@ class Player:
     def has(self, item):
         return item in self.__inventory
 
-    def start_level(self, pos):
-        """Новий рівень: інвентар і відвідані клітинки скидаються, бали й кроки — ні."""
+    def start_level(self, pos, maze=None):
+        """Новий рівень: інвентар і відкриті клітинки скидаються, бали й кроки — ні."""
         self.pos = pos
         self.__inventory.clear()
         self.visited = {pos}
+        if maze is not None:
+            self.reveal_around(maze)
 
     def __str__(self):
         return f"{self.name}: {self._score} балів, {self.steps} кроків"
@@ -320,17 +460,21 @@ class Player:
 class Game:
     """Правила гри. Нічого не друкує: повертає повідомлення для рендера."""
 
-    def __init__(self, player, level_files, level_index=0):
+    def __init__(self, player, level_files=None, level_index=0, total_levels=TOTAL_LEVELS):
         self.player = player
         self.level_files = level_files
+        self.total_levels = len(level_files) if level_files else total_levels
         self.level_index = level_index
         self.outcome = None  # None, "win" або "lose"
         self.maze = None
         self._load_level()
 
     def _load_level(self):
-        self.maze = Maze.from_file(self.level_files[self.level_index])
-        self.player.start_level(self.maze.start)
+        if self.level_files:
+            self.maze = Maze.from_file(self.level_files[self.level_index])
+        else:
+            self.maze = Maze.generate(self.level_index + 1)
+        self.player.start_level(self.maze.start, self.maze)
 
     @property
     def is_over(self):
@@ -352,13 +496,14 @@ class Game:
             return [message] if message else []
 
         self.player.move_to(new_pos)
+        self.player.reveal_around(self.maze)
         self.player.score += tile.points
         message = tile.on_enter(self, new_pos)
         return [message] if message else []
 
     def complete_level(self):
         """Гравець дійшов до виходу: наступний рівень або перемога."""
-        if self.level_index + 1 < len(self.level_files):
+        if self.level_index + 1 < self.total_levels:
             self.level_index += 1
             self._load_level()
             return f"Рівень пройдено! Далі — рівень {self.level_index + 1}."
@@ -393,6 +538,8 @@ class Game:
             "player": self.player,
             "maze": self.maze,
             "level_index": self.level_index,
+            "level_files": self.level_files,
+            "total_levels": self.total_levels,
         }
         with open(path, "wb") as f:
             pickle.dump(saves, f)
@@ -410,6 +557,8 @@ class Game:
             return f"Збереження для '{self.player.name}' не знайдено або пошкоджене."
 
         self.player, self.maze, self.level_index = player, maze, level_index
+        self.level_files = state.get("level_files", self.level_files)
+        self.total_levels = state.get("total_levels", self.total_levels)
         self.outcome = None
         return "Гру завантажено."
 
@@ -485,11 +634,12 @@ class ConsoleRenderer:
         os.system("cls" if os.name == "nt" else "clear")
         player = game.player
 
-        labels = ("Рівень", "Кроків", "Клітинок", "Бали", "Ключів на карті", "Хід")
+        explored_pct = len(player.visited) * 100 // len(game.maze)
+        labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Ключів на карті", "Хід")
         values = (
-            f"{game.level_index + 1}/{len(game.level_files)}",
+            f"{game.level_index + 1}/{game.total_levels}",
             player.steps,
-            len(player.visited),
+            f"{explored_pct}%",
             player.score,
             game.keys_left(),
             last_action or "-",
@@ -497,10 +647,24 @@ class ConsoleRenderer:
         print(" | ".join(f"{label}: {value}" for label, value in zip(labels, values)))
 
         for y, row in enumerate(game.maze.grid):
-            print("".join(
-                self.PLAYER_VIEW if (x, y) == player.pos else str(tile)
-                for x, tile in enumerate(row)
-            ))
+            chars = []
+            for x, tile in enumerate(row):
+                pos = (x, y)
+                if pos == player.pos:
+                    chars.append(self.PLAYER_VIEW)
+                elif player.can_see(pos):
+                    chars.append(str(tile))
+                elif pos in player.visited:
+                    # Пам'ять карти за межами світла факела
+                    if tile.symbol in ("K", "D", "E", "X"):
+                        chars.append(str(tile))
+                    elif tile.symbol == "#":
+                        chars.append("▒▒")
+                    else:
+                        chars.append("··")
+                else:
+                    chars.append("░░")
+            print("".join(chars))
 
     def ask_action(self):
         while True:
@@ -596,7 +760,10 @@ def main(start_gui=False):
     setup_console()
     ui = ConsoleRenderer()
 
-    # Перевіряємо всі рівні до старту; об'єкт Maze тут не потрібен, тому `_`
+    use_txt = "--txt" in sys.argv
+    level_files = LEVEL_FILES if use_txt else None
+
+    # Завжди перевіряємо файли рівнів на старті (для захисту таски валідації)
     try:
         for path in LEVEL_FILES:
             _ = Maze.from_file(path)
@@ -611,14 +778,15 @@ def main(start_gui=False):
     reserved = {player for player, status in progress.items() if status == COMPLETED_STATUS}
     name = ui.ask_name(reserved)
 
+    total_levels = len(LEVEL_FILES) if use_txt else TOTAL_LEVELS
     level_index = 0
     saved_status = progress.get(name, 0)
     if isinstance(saved_status, int) and saved_status > 0:
-        saved_level = min(saved_status, len(LEVEL_FILES) - 1)
+        saved_level = min(saved_status, total_levels - 1)
         if ui.ask_yes(f"Продовжити з рівня {saved_level + 1}?"):
             level_index = saved_level
 
-    game = Game(Player(name), LEVEL_FILES, level_index)
+    game = Game(Player(name), level_files, level_index, total_levels)
 
     # Перемикання між консоллю та GUI на одному й тому ж об'єкті Game
     mode = "gui" if (start_gui or "--gui" in sys.argv) else ui.ask_mode()
