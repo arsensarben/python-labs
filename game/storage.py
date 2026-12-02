@@ -1,28 +1,40 @@
 """Робота з текстовими файлами рекордів (results.txt) та прогресу гравців (progress.txt)."""
 
-import os
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
 from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from .config import COMPLETED_STATUS
+
+if TYPE_CHECKING:
+    from .engine import Game
+
+ProgressValue = str | tuple[int, int, int, tuple[str, ...]]
 
 
 # ===================== Рекорди та прогрес (файли) =====================
 
-def save_result(path, **stats):
+
+def save_result(path: str | Path, **stats: Any) -> None:
     """Дописує рядок виду key=value;key=value у текстовий файл результатів."""
+    file_path = Path(path)
     record = {"date": datetime.now().strftime("%Y-%m-%d %H:%M"), **stats}
     line = ";".join(f"{key}={value}" for key, value in record.items())
-    with open(path, "a", encoding="utf-8") as f:
+    with file_path.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
 
 
-def load_records(path):
+def load_records(path: str | Path) -> list[dict[str, str]]:
     """Читає файл результатів у список словників, ігноруючи пошкоджені рядки."""
-    if not os.path.exists(path):
+    file_path = Path(path)
+    if not file_path.exists():
         return []
-    with open(path, "r", encoding="utf-8") as f:
+    with file_path.open("r", encoding="utf-8") as f:
         lines = [line.strip() for line in f if line.strip()]
-    records = []
+    records: list[dict[str, str]] = []
     for line in lines:
         parts = line.split(";")
         if any("=" not in part for part in parts):
@@ -31,13 +43,14 @@ def load_records(path):
     return records
 
 
-def load_progress(path):
+def load_progress(path: str | Path) -> dict[str, ProgressValue]:
     """Читає прогрес: {ім'я: 'DONE' або (рівень, бали, кроки, предмети)}."""
-    if not os.path.exists(path):
+    file_path = Path(path)
+    if not file_path.exists():
         return {}
-    with open(path, "r", encoding="utf-8") as f:
+    with file_path.open("r", encoding="utf-8") as f:
         lines = [line.strip() for line in f if line.strip()]
-    progress = {}
+    progress: dict[str, ProgressValue] = {}
     for line in lines:
         if "=" not in line:
             continue
@@ -57,18 +70,43 @@ def load_progress(path):
     return progress
 
 
-def save_progress(path, name, status, score=0, steps=0, items=()):
+def save_progress(
+    path: str | Path,
+    name: str,
+    status: str | int,
+    score: int = 0,
+    steps: int = 0,
+    items: Sequence[str] = (),
+) -> None:
     """Оновлює прогрес гравця ('DONE' або 'рівень,бали,кроки,предмети') і перезаписує файл."""
-    progress = load_progress(path)
+    file_path = Path(path)
+    progress = load_progress(file_path)
     if status == COMPLETED_STATUS:
         progress[name] = COMPLETED_STATUS
     else:
-        progress[name] = (status, score, steps, tuple(items))
-    with open(path, "w", encoding="utf-8") as f:
+        progress[name] = (int(status), score, steps, tuple(items))
+    with file_path.open("w", encoding="utf-8") as f:
         for player, value in progress.items():
-            if value == COMPLETED_STATUS:
-                text = COMPLETED_STATUS
+            if isinstance(value, str):
+                text = value
             else:
                 lvl, sc, st, it = value
                 text = f"{lvl},{sc},{st},{'|'.join(it)}"
             f.write(f"{player}={text}\n")
+
+
+def make_progress_saver(path: str | Path) -> Callable[[Game], None]:
+    """Фабрика-замикання: створює колбек збереження прогресу в конкретний файл."""
+    target = Path(path)
+
+    def save_on_level_change(game: Game) -> None:
+        save_progress(
+            target,
+            game.player.name,
+            game.level_index,
+            game.player.score,
+            game.player.steps,
+            game.player.items,
+        )
+
+    return save_on_level_change

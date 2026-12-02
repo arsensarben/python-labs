@@ -1,42 +1,92 @@
 """Поле лабіринту, валідатор карт, перевірка досяжності BFS та процедурний генератор."""
 
+from __future__ import annotations
+
 import random
 from collections import deque
+from collections.abc import Collection, Iterator, Sequence
+from pathlib import Path
+from typing import overload
 
-from .config import DIRECTIONS, ENEMY_MIN_SPAWN_DIST
-from .enemies import ENEMY_CLASSES
-from .tiles import Door, Exit, Key, TILE_TYPES
-
+from .config import DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
+from .enemies import ENEMY_CLASSES, Enemy
+from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
+from .tiles import TILE_TYPES, Door, Exit, Key, Tile
 
 # ===================== Лабіринт =====================
 
+
 class Maze:
-    """Поле рівня: матриця об'єктів Tile, доступ grid[y][x]."""
+    """Поле рівня: матриця об'єктів Tile із підтримкою індексації, зрізів та ітерації."""
 
-    def __init__(self, grid, start, raw_field=None, enemies=None):
-        self.grid = grid
-        self.start = start
-        self.height = len(grid)
-        self.width = len(grid[0])
-        self.raw_field = raw_field  # початкова символьна матриця для експорту рівня у .txt
-        self.enemies = list(enemies) if enemies else []
+    def __init__(
+        self,
+        grid: list[list[Tile]],
+        start: Position,
+        raw_field: list[list[str]] | None = None,
+        enemies: Sequence[Enemy] | None = None,
+    ) -> None:
+        self.grid: list[list[Tile]] = grid
+        self.start: Position = start
+        self.height: int = len(grid)
+        self.width: int = len(grid[0])
+        self.raw_field: list[list[str]] | None = raw_field
+        self.enemies: list[Enemy] = list(enemies) if enemies else []
 
-    def __contains__(self, pos):
+    def __contains__(self, pos: object) -> bool:
         """Дозволяє перевіряти межі поля через `pos in maze`."""
+        if not isinstance(pos, tuple) or len(pos) != 2:
+            return False
         x, y = pos
+        if not isinstance(x, int) or not isinstance(y, int):
+            return False
         return 0 <= y < self.height and 0 <= x < self.width
 
-    def __len__(self):
+    def __len__(self) -> int:
         """Загальна кількість клітинок поля: `len(maze)`."""
         return self.width * self.height
 
+    @overload
+    def __getitem__(self, key: int) -> list[Tile]: ...
+
+    @overload
+    def __getitem__(self, key: slice) -> list[list[Tile]]: ...
+
+    @overload
+    def __getitem__(self, key: Position) -> Tile: ...
+
+    def __getitem__(self, key: int | slice | Position) -> list[Tile] | list[list[Tile]] | Tile:
+        """Індексація та зрізи поля: `maze[y]`, `maze[y1:y2]` або `maze[x, y]`."""
+        if isinstance(key, tuple):
+            x, y = key
+            return self.grid[y][x]
+        return self.grid[key]
+
+    def __iter__(self) -> Iterator[list[Tile]]:
+        """Ітерація по рядках поля (`for row in maze`)."""
+        yield from self.grid
+
+    def iter_tiles(self) -> Iterator[tuple[Position, Tile]]:
+        """Генератор усіх клітинок поля у форматі `((x, y), tile)`."""
+        for y, row in enumerate(self.grid):
+            for x, tile in enumerate(row):
+                yield (x, y), tile
+
+    def neighbors(self, pos: Position) -> Iterator[Position]:
+        """Генератор сусідніх координат (4 сторони), що лежать у межах лабіринту."""
+        x, y = pos
+        for dx, dy in DIRECTIONS.values():
+            nxt = (x + dx, y + dy)
+            if nxt in self:
+                yield nxt
+
     @classmethod
-    def from_file(cls, path):
+    def from_file(cls, path: str | Path) -> Maze:
         """Завантажує рівень з файлу через `Maze.from_file(path)`."""
         return load_maze(path)
 
     @staticmethod
-    def enemy_plan_for_level(level_num):
+    def enemy_plan_for_level(level_num: int) -> tuple[str, ...]:
         """Склад ворогів залежно від номера рівня (1 — без ворогів, 2..10 — за наростанням)."""
         if level_num <= 1:
             return ()
@@ -49,53 +99,50 @@ class Maze:
         return ("S", "M", "M")
 
     @classmethod
-    def generate(cls, level_num):
-        """Генерує великий прохідний рівень під номером level_num (1..10)."""
-        width = 21 + round((level_num - 1) * 7 / 9) * 2   # від 21 до 35 (непарне для DFS)
+    def generate(cls, level_num: int, seed: int | None = None) -> Maze:
+        """Генерує великий прохідний рівень під номером level_num (1..10).
+
+        Параметр seed дозволяє відтворювати ідентичну карту (корисно для тестів і налагодження).
+        """
+        width = 21 + round((level_num - 1) * 7 / 9) * 2  # від 21 до 35 (непарне для DFS)
         height = 13 + round((level_num - 1) * 4 / 9) * 2  # від 13 до 21
         traps = 2 + level_num
         enemy_symbols = cls.enemy_plan_for_level(level_num)
-        field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols)
+        field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols, seed=seed)
         return build_maze_from_field(field, f"generated-{level_num}")
 
-    def get_tile(self, pos):
+    def get_tile(self, pos: Position) -> Tile:
         x, y = pos
         return self.grid[y][x]
 
-    def set_tile(self, pos, tile):
+    def set_tile(self, pos: Position, tile: Tile) -> None:
         x, y = pos
         self.grid[y][x] = tile
 
-    def find(self, tile_class):
+    def find(self, tile_class: type[Tile]) -> list[Position]:
         """Координати всіх клітинок заданого класу."""
-        return [
-            (x, y)
-            for y, row in enumerate(self.grid)
-            for x, tile in enumerate(row)
-            if isinstance(tile, tile_class)
-        ]
+        return [pos for pos, tile in self.iter_tiles() if isinstance(tile, tile_class)]
 
-    def reachable(self, start, doors_open):
+    def reachable(self, start: Position, doors_open: bool) -> set[Position]:
         """Пошук у ширину (BFS): множина клітинок, досяжних зі start.
 
         doors_open=False перевіряє шлях при зачинених дверях, True — при відчинених.
         """
-        visited = {start}
-        queue = deque([start])
+        visited: set[Position] = {start}
+        queue: deque[Position] = deque([start])
         while queue:
-            x, y = queue.popleft()
-            for dx, dy in DIRECTIONS.values():
-                nxt = (x + dx, y + dy)
-                if nxt in visited or nxt not in self:
+            cur = queue.popleft()
+            for nxt in self.neighbors(cur):
+                if nxt in visited:
                     continue
                 if self.get_tile(nxt).passable_for_search(doors_open):
                     visited.add(nxt)
                     queue.append(nxt)
         return visited
 
-    def check_reachability(self):
+    def check_reachability(self) -> list[str]:
         """Перевіряє, що ключі й вихід досяжні без заходження на пастки."""
-        errors = []
+        errors: list[str] = []
         keys = self.find(Key)
         without_doors = self.reachable(self.start, doors_open=False)
         with_doors = self.reachable(self.start, doors_open=True)
@@ -109,14 +156,14 @@ class Maze:
             errors.append("вихід недосяжний")
         return errors
 
-    def __str__(self):
+    def __str__(self) -> str:
         return "\n".join("".join(str(tile) for tile in row) for row in self.grid)
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"Maze({self.width}x{self.height}, start={self.start})"
 
 
-def find_cells(field, symbol):
+def find_cells(field: Sequence[Sequence[str]], symbol: str) -> list[Position]:
     """Координати (x, y) усіх символів symbol у текстовій матриці."""
     return [
         (x, y)
@@ -126,12 +173,12 @@ def find_cells(field, symbol):
     ]
 
 
-def validate_layout(field):
+def validate_layout(field: Sequence[Sequence[str]]) -> list[str]:
     """Перевіряє текстову розмітку рівня. Повертає список помилок."""
     if not field:
         return ["рівень порожній"]
 
-    errors = []
+    errors: list[str] = []
 
     width = len(field[0])
     if any(len(row) != width for row in field):
@@ -142,7 +189,7 @@ def validate_layout(field):
     if unknown:
         errors.append(f"невідомі символи: {', '.join(sorted(unknown))}")
 
-    border = field[0] + field[-1] + [row[0] for row in field] + [row[-1] for row in field]
+    border = list(field[0]) + list(field[-1]) + [row[0] for row in field] + [row[-1] for row in field]
     if any(cell != "#" for cell in border):
         errors.append("периметр має бути з одних стін")
 
@@ -156,47 +203,56 @@ def validate_layout(field):
     return errors
 
 
-def build_maze_from_field(field, source_name):
+def build_maze_from_field(field: Sequence[Sequence[str]], source_name: str | Path) -> Maze:
     """Валідує символьну матрицю, створює Maze і перевіряє досяжність BFS."""
+    source = str(source_name)
     errors = validate_layout(field)
     if errors:
-        raise ValueError(f"{source_name}: " + "; ".join(errors))
+        raise InvalidMapError(source, errors)
 
     start = find_cells(field, "@")[0]
-    enemies = [
+    enemies: list[Enemy] = [
         ENEMY_CLASSES[cell]((x, y))
         for y, row in enumerate(field)
         for x, cell in enumerate(row)
         if cell in ENEMY_CLASSES
     ]
-    grid = [
+    grid: list[list[Tile]] = [
         # Під гравцем та початковими точками ворогів лежить звичайна підлога
         [TILE_TYPES["." if (cell == "@" or cell in ENEMY_CLASSES) else cell]() for cell in row]
         for row in field
     ]
-    raw_copy = [row[:] for row in field]
+    raw_copy = [list(row) for row in field]
     maze = Maze(grid, start, raw_field=raw_copy, enemies=enemies)
 
-    errors = maze.check_reachability()
-    if errors:
-        raise ValueError(f"{source_name}: " + "; ".join(errors))
+    reach_errors = maze.check_reachability()
+    if reach_errors:
+        raise UnreachableGoalError(source, reach_errors)
     return maze
 
 
-def load_maze(path):
+def load_maze(path: str | Path) -> Maze:
     """Читає рівень з файлу, перевіряє його і повертає об'єкт Maze."""
-    with open(path, "r", encoding="utf-8-sig") as f:  # utf-8-sig ігнорує BOM від Блокнота
-        lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+    file_path = Path(path)
+    try:
+        with file_path.open("r", encoding="utf-8-sig") as f:  # utf-8-sig ігнорує BOM від Блокнота
+            lines = [line.strip() for line in f.read().splitlines() if line.strip()]
+    except OSError as err:
+        raise LevelLoadError(f"Не вдалося відкрити файл рівня: {file_path}") from err
 
     field = [list(line) for line in lines]
-    return build_maze_from_field(field, path)
+    return build_maze_from_field(field, file_path)
 
 
-def _bfs_field_distances(field, start, blocked):
+def _bfs_field_distances(
+    field: list[list[str]],
+    start: Position,
+    blocked: Collection[str],
+) -> tuple[dict[Position, int], dict[Position, Position | None]]:
     """BFS по символьній матриці: повертає (відстані, батьки) від start."""
-    dist = {start: 0}
-    parent = {start: None}
-    queue = deque([start])
+    dist: dict[Position, int] = {start: 0}
+    parent: dict[Position, Position | None] = {start: None}
+    queue: deque[Position] = deque([start])
     while queue:
         x, y = queue.popleft()
         for dx, dy in DIRECTIONS.values():
@@ -211,10 +267,14 @@ def _bfs_field_distances(field, start, blocked):
     return dist, parent
 
 
-def _pick_door_cell(dist, parent, start):
+def _pick_door_cell(
+    dist: dict[Position, int],
+    parent: dict[Position, Position | None],
+    start: Position,
+) -> Position:
     """Обирає клітинку-двері в проході між стінами так, щоб за нею була ~третина карти."""
-    order = sorted(dist, key=dist.get, reverse=True)
-    subtree = {pos: 1 for pos in dist}
+    order = sorted(dist, key=lambda pos: dist[pos], reverse=True)
+    subtree: dict[Position, int] = {pos: 1 for pos in dist}
     for pos in order:
         p = parent[pos]
         if p is not None:
@@ -224,8 +284,10 @@ def _pick_door_cell(dist, parent, start):
     target = total * 0.33
     # Прохід між двома стінами в DFS-сітці має рівно одну непарну координату
     doorways = [
-        pos for pos in dist
-        if pos != start and parent[pos] != start
+        pos
+        for pos in dist
+        if pos != start
+        and parent[pos] != start
         and (pos[0] % 2 != pos[1] % 2)
         and 8 <= subtree[pos] <= total - 12
     ]
@@ -234,14 +296,21 @@ def _pick_door_cell(dist, parent, start):
     return min(doorways, key=lambda pos: abs(subtree[pos] - target))
 
 
-def _remove_dead_ends(field, region, door_pos, ratio=0.95):
+def _remove_dead_ends(
+    field: list[list[str]],
+    region: dict[Position, str],
+    door_pos: Position,
+    rng: random.Random,
+    ratio: float = 0.95,
+) -> None:
     """Прибирає майже всі тупики (~95%), перетворюючи їх на петлі без обходу дверей."""
     height, width = len(field), len(field[0])
     dead_ends = [
-        pos for pos in region
+        pos
+        for pos in region
         if sum(field[pos[1] + dy][pos[0] + dx] == "." for dx, dy in DIRECTIONS.values()) == 1
     ]
-    random.shuffle(dead_ends)
+    rng.shuffle(dead_ends)
 
     removed = 0
     goal = int(len(dead_ends) * ratio)
@@ -252,7 +321,7 @@ def _remove_dead_ends(field, region, door_pos, ratio=0.95):
             continue
 
         # Шукаємо стіну, яка веде в інший коридор тієї ж половини карти
-        wall_options = []
+        wall_options: list[tuple[int, int, int, int]] = []
         for dx, dy in DIRECTIONS.values():
             wx, wy = x + dx, y + dy
             ox, oy = x + dx * 2, y + dy * 2
@@ -270,19 +339,20 @@ def _remove_dead_ends(field, region, door_pos, ratio=0.95):
 
         # Якщо навпроти теж тупик — з'єднуємо першочергово, це прибирає одразу два тупики
         preferred = [
-            opt for opt in wall_options
+            opt
+            for opt in wall_options
             if sum(field[opt[3] + dy][opt[2] + dx] == "." for dx, dy in DIRECTIONS.values()) == 1
         ]
-        wx, wy, _, _ = random.choice(preferred or wall_options)
+        wx, wy, _, _ = rng.choice(preferred or wall_options)
         field[wy][wx] = "."
         region[(wx, wy)] = region[(x, y)]
         removed += 1
 
 
-def _has_short_path(field, start, target, max_steps):
+def _has_short_path(field: list[list[str]], start: Position, target: Position, max_steps: int) -> bool:
     """Перевіряє обмеженим BFS, чи можна дійти від start до target не більше ніж за max_steps."""
-    visited = {start}
-    queue = deque([(start, 0)])
+    visited: set[Position] = {start}
+    queue: deque[tuple[Position, int]] = deque([(start, 0)])
     while queue:
         (x, y), steps = queue.popleft()
         if steps >= max_steps:
@@ -299,10 +369,16 @@ def _has_short_path(field, start, target, max_steps):
     return False
 
 
-def _break_long_corridors(field, region, door_pos, min_detour=12):
+def _break_long_corridors(
+    field: list[list[str]],
+    region: dict[Position, str],
+    door_pos: Position,
+    rng: random.Random,
+    min_detour: int = 12,
+) -> None:
     """Розрізає довгі односторонні коридори, якщо обхід стіни довший за min_detour кроків."""
     height, width = len(field), len(field[0])
-    candidates = []
+    candidates: list[tuple[Position, Position, Position]] = []
     for wy in range(1, height - 1):
         for wx in range(1, width - 1):
             if field[wy][wx] != "#" or wx % 2 == wy % 2:
@@ -313,14 +389,20 @@ def _break_long_corridors(field, region, door_pos, min_detour=12):
             if a in region and b in region and region[a] == region[b]:
                 candidates.append(((wx, wy), a, b))
 
-    random.shuffle(candidates)
+    rng.shuffle(candidates)
     for (wx, wy), a, b in candidates:
         if not _has_short_path(field, a, b, min_detour - 1):
             field[wy][wx] = "."
             region[(wx, wy)] = region[a]
 
 
-def _all_safe_connected(field, start, zone_a, all_walkable, extra_blocked=()):
+def _all_safe_connected(
+    field: list[list[str]],
+    start: Position,
+    zone_a: set[Position],
+    all_walkable: set[Position],
+    extra_blocked: Collection[str] = (),
+) -> bool:
     """Перевіряє, що всі безпечні клітинки лишаються зв'язними навіть при зруйнованій крихкій підлозі."""
     blocked_base = {"#", "X", "~"} | set(extra_blocked)
     reach_a = set(_bfs_field_distances(field, start, blocked_base | {"D"})[0])
@@ -333,30 +415,38 @@ def _all_safe_connected(field, start, zone_a, all_walkable, extra_blocked=()):
     return safe_all <= reach_all
 
 
-def _has_neighbor_hazard(field, x, y):
+def _has_neighbor_hazard(field: list[list[str]], x: int, y: int) -> bool:
     """True, якщо поруч уже стоїть пастка 'X' або крихка підлога '~'."""
     return any(field[y + dy][x + dx] in ("X", "~") for dx, dy in DIRECTIONS.values())
 
 
-def generate_level_field(width, height, traps, enemy_symbols=()):
+def generate_level_field(
+    width: int,
+    height: int,
+    traps: int,
+    enemy_symbols: Sequence[str] = (),
+    seed: int | None = None,
+) -> list[list[str]]:
     """Процедурно будує символьну матрицю лабіринту (Growing Tree + короткі петлі + двері посеред карти)."""
-    field = [["#"] * width for _ in range(height)]
-    start = (1, 1)
+    rng = random.Random(seed)
+    field: list[list[str]] = [["#"] * width for _ in range(height)]
+    start: Position = (1, 1)
     field[1][1] = "."
-    active = [start]
+    active: list[Position] = [start]
 
     # 1. Вирізаємо дерево алгоритмом Growing Tree (50% DFS, 50% випадкова гілка) — менше довгих змійок
     while active:
-        idx = len(active) - 1 if random.random() < 0.5 else random.randrange(len(active))
+        idx = len(active) - 1 if rng.random() < 0.5 else rng.randrange(len(active))
         x, y = active[idx]
         neighbors = [
             (x + dx * 2, y + dy * 2)
             for dx, dy in DIRECTIONS.values()
-            if 1 <= x + dx * 2 < width - 1 and 1 <= y + dy * 2 < height - 1
+            if 1 <= x + dx * 2 < width - 1
+            and 1 <= y + dy * 2 < height - 1
             and field[y + dy * 2][x + dx * 2] == "#"
         ]
         if neighbors:
-            nx, ny = random.choice(neighbors)
+            nx, ny = rng.choice(neighbors)
             field[(y + ny) // 2][(x + nx) // 2] = "."
             field[ny][nx] = "."
             active.append((nx, ny))
@@ -371,24 +461,37 @@ def generate_level_field(width, height, traps, enemy_symbols=()):
     dist_a, _ = _bfs_field_distances(field, start, {"#", "D"})
     side_a = set(dist_a)
     side_b = {pos for pos in dist_all if pos not in side_a and pos != door_pos}
-    region = {pos: "A" for pos in side_a} | {pos: "B" for pos in side_b}
+    region: dict[Position, str] = {pos: "A" for pos in side_a} | {pos: "B" for pos in side_b}
 
     # 3. Прибираємо ~95% тупиків і розрізаємо довгі односторонні проходи в обох зонах
-    _remove_dead_ends(field, region, door_pos, ratio=0.95)
-    _break_long_corridors(field, region, door_pos, min_detour=12)
+    _remove_dead_ends(field, region, door_pos, rng=rng, ratio=0.95)
+    _break_long_corridors(field, region, door_pos, rng=rng, min_detour=12)
 
     # 4. Ставимо вихід E у найвіддаленішому кутку за дверима, а ключ K — у найвіддаленішій точці до дверей
-    dist_b, _ = _bfs_field_distances(field, door_pos, {"#"} | side_a)
-    exit_candidates = [pos for pos in side_b if pos in dist_b]
+    # У Зоні Б шукаємо відстань від дверей, не повертаючись у Зону А
+    dist_b_zone: dict[Position, int] = {door_pos: 0}
+    queue_b: deque[Position] = deque([door_pos])
+    while queue_b:
+        bx, by = queue_b.popleft()
+        for dx, dy in DIRECTIONS.values():
+            nb = (bx + dx, by + dy)
+            if nb in dist_b_zone or nb in side_a:
+                continue
+            if not (0 <= nb[1] < height and 0 <= nb[0] < width) or field[nb[1]][nb[0]] == "#":
+                continue
+            dist_b_zone[nb] = dist_b_zone[(bx, by)] + 1
+            queue_b.append(nb)
+
+    exit_candidates = [pos for pos in side_b if pos in dist_b_zone]
     far_exits = [pos for pos in exit_candidates if abs(pos[0] - door_pos[0]) + abs(pos[1] - door_pos[1]) > 1]
     exit_pos = max(
         far_exits or exit_candidates,
-        key=lambda pos: dist_b[pos] + (abs(pos[0] - start[0]) + abs(pos[1] - start[1])) * 2,
+        key=lambda pos: dist_b_zone[pos] + (abs(pos[0] - start[0]) + abs(pos[1] - start[1])) * 2,
     )
 
     dist_before_door, _ = _bfs_field_distances(field, start, {"#", "D"})
     key_candidates = [pos for pos in dist_before_door if pos != start]
-    key_pos = max(key_candidates, key=dist_before_door.get)
+    key_pos = max(key_candidates, key=lambda pos: dist_before_door[pos])
 
     field[start[1]][start[0]] = "@"
     field[exit_pos[1]][exit_pos[0]] = "E"
@@ -396,10 +499,11 @@ def generate_level_field(width, height, traps, enemy_symbols=()):
 
     # 5. Додаємо пару порталів у Зоні А, лід, крихку підлогу та предмети для рюкзака
     free_a = [
-        pos for pos in side_a
+        pos
+        for pos in side_a
         if field[pos[1]][pos[0]] == "." and abs(pos[0] - start[0]) + abs(pos[1] - start[1]) > 2
     ]
-    random.shuffle(free_a)
+    rng.shuffle(free_a)
     if len(free_a) >= 2:
         p1 = free_a[0]
         far_p = [p for p in free_a[1:] if abs(p[0] - p1[0]) + abs(p[1] - p1[1]) >= 6]
@@ -420,7 +524,7 @@ def generate_level_field(width, height, traps, enemy_symbols=()):
         and abs(x - start[0]) + abs(y - start[1]) > 2
         and abs(x - door_pos[0]) + abs(y - door_pos[1]) > 1
     ]
-    random.shuffle(trap_candidates)
+    rng.shuffle(trap_candidates)
 
     placed = 0
     for tx, ty in trap_candidates:
@@ -443,7 +547,7 @@ def generate_level_field(width, height, traps, enemy_symbols=()):
         and abs(x - start[0]) + abs(y - start[1]) > 2
         and abs(x - door_pos[0]) + abs(y - door_pos[1]) > 1
     ]
-    random.shuffle(extras)
+    rng.shuffle(extras)
 
     # Крихку підлогу (~) і лід (=) ставимо тільки там, де всі сусідні проходи лишаються зв'язними
     for symbol, limit in (("~", 3), ("=", 3)):
@@ -468,12 +572,9 @@ def generate_level_field(width, height, traps, enemy_symbols=()):
     # 8. Розставляємо ворогів на безпечній відстані від старту (>= ENEMY_MIN_SPAWN_DIST)
     if enemy_symbols:
         _, safe_parent = _bfs_field_distances(field, start, {"#", "D", "X", "~", "="})
-        route_cells = set()
-        for target in [key_pos] + [
-            (door_pos[0] + dx, door_pos[1] + dy)
-            for dx, dy in DIRECTIONS.values()
-        ]:
-            cur = target
+        route_cells: set[Position] = set()
+        for target in [key_pos] + [(door_pos[0] + dx, door_pos[1] + dy) for dx, dy in DIRECTIONS.values()]:
+            cur: Position | None = target
             while cur is not None and cur in safe_parent:
                 route_cells.add(cur)
                 cur = safe_parent[cur]
@@ -484,27 +585,23 @@ def generate_level_field(width, height, traps, enemy_symbols=()):
                 near_route.add((rx + dx, ry + dy))
 
         free_far_a = [
-            pos for pos in side_a
-            if field[pos[1]][pos[0]] == "."
-            and abs(pos[0] - start[0]) + abs(pos[1] - start[1]) >= ENEMY_MIN_SPAWN_DIST
+            pos
+            for pos in side_a
+            if field[pos[1]][pos[0]] == "." and abs(pos[0] - start[0]) + abs(pos[1] - start[1]) >= ENEMY_MIN_SPAWN_DIST
         ]
         route_far_a = [pos for pos in free_far_a if pos in near_route]
         free_far_all = [
             (x, y)
             for y in range(1, height - 1)
             for x in range(1, width - 1)
-            if field[y][x] == "."
-            and abs(x - start[0]) + abs(y - start[1]) >= ENEMY_MIN_SPAWN_DIST
+            if field[y][x] == "." and abs(x - start[0]) + abs(y - start[1]) >= ENEMY_MIN_SPAWN_DIST
         ]
-        random.shuffle(route_far_a)
-        random.shuffle(free_far_a)
-        random.shuffle(free_far_all)
+        rng.shuffle(route_far_a)
+        rng.shuffle(free_far_a)
+        rng.shuffle(free_far_all)
 
         for idx, enemy_sym in enumerate(enemy_symbols):
-            if idx == 0:
-                pool = route_far_a or free_far_a or free_far_all
-            else:
-                pool = free_far_all
+            pool = (route_far_a or free_far_a or free_far_all) if idx == 0 else free_far_all
             chosen = next((p for p in pool if field[p[1]][p[0]] == "."), None)
             if chosen is None:
                 fallback = sorted(

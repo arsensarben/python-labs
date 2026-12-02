@@ -1,39 +1,47 @@
-"""Клітинки поля лабіринту та їхня поведінка."""
+"""Клітинки поля лабіринту та їхня поліморфна поведінка."""
 
-from .config import MAX_INVENTORY
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from .config import MAX_INVENTORY, Position
+
+if TYPE_CHECKING:
+    from .engine import Game, Player
 
 
 # ===================== Клітинки поля =====================
 
+
 class Tile:
     """Базова клітинка. Підкласи перевизначають поведінку, движок не перевіряє тип."""
 
-    symbol = "?"
-    name = "невідомо"
-    view = "??"
-    walkable = False
-    points = 0
+    symbol: str = "?"
+    name: str = "невідомо"
+    view: str = "??"
+    walkable: bool = False
+    points: int = 0
 
-    def can_enter(self, player):
+    def can_enter(self, player: Player) -> bool:
         """Чи може гравець стати на клітинку."""
         return self.walkable
 
-    def blocked_message(self):
+    def blocked_message(self) -> str | None:
         """Повідомлення, коли пройти не можна (None — мовчки)."""
         return None
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         """Реакція на гравця, що став на клітинку. Повертає повідомлення або None."""
         return None
 
-    def passable_for_search(self, doors_open):
+    def passable_for_search(self, doors_open: bool) -> bool:
         """Чи може BFS пройти через клітинку."""
         return self.walkable
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.view
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"{type(self).__name__}()"
 
 
@@ -57,7 +65,7 @@ class Key(Tile):
     walkable = True
     points = 10
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         game.player.collect(self.name)
         game.maze.set_tile(pos, Floor())
         return f"Ти підібрав {self.name}! +{self.points} балів"
@@ -68,17 +76,17 @@ class Door(Tile):
     name = "двері"
     view = "🔒"
 
-    def can_enter(self, player):
+    def can_enter(self, player: Player) -> bool:
         return player.has("ключ")
 
-    def blocked_message(self):
+    def blocked_message(self) -> str | None:
         return "Двері зачинено! Знайди ключ 'K'."
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         game.maze.set_tile(pos, Floor())  # двері відчинено назавжди
         return None
 
-    def passable_for_search(self, doors_open):
+    def passable_for_search(self, doors_open: bool) -> bool:
         return doors_open
 
 
@@ -89,7 +97,7 @@ class Exit(Tile):
     walkable = True
     points = 100
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         return game.complete_level()
 
 
@@ -99,12 +107,12 @@ class Trap(Tile):
     view = "☠️ "
     walkable = True
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         game.outcome = "lose"
         game.lose_reason = "Пастка! Ти програв"
         return None
 
-    def passable_for_search(self, doors_open):
+    def passable_for_search(self, doors_open: bool) -> bool:
         return False  # пастка смертельна, BFS її обходить
 
 
@@ -114,7 +122,7 @@ class Portal(Tile):
     view = "🌀"
     walkable = True
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         # Знаходимо парний портал на карті та переносимо гравця без повторного спрацьовування
         targets = [p for p in game.maze.find(Portal) if p != pos]
         if not targets:
@@ -132,7 +140,7 @@ class CrackedFloor(Tile):
     view = "≈≈"
     walkable = True
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         if game.freeze_ticks > 0:
             return "Крихка підлога втримала тебе завдяки заморозці!"
         game.maze.set_tile(pos, Trap())
@@ -145,8 +153,8 @@ class Ice(Tile):
     view = "=="
     walkable = True
 
-    def on_enter(self, game, pos):
-        # Ковзання на 1 клітинку далі за напрямком ходу, якщо там безпечно і немає іншого льоду/порталу
+    def on_enter(self, game: Game, pos: Position) -> str | None:
+        # Ковзання на 1 клітинку далі за напрямком ходу, якщо там безпечно і немає іншого льоду
         dx, dy = game.last_direction
         slide_pos = (pos[0] + dx, pos[1] + dy)
         if slide_pos not in game.maze:
@@ -169,9 +177,9 @@ class Torch(Tile):
     name = "факел"
     view = "🔦"
     walkable = True
-    reward = 5
+    reward: int = 5
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         if not game.player.collect(self.name):
             return f"Рюкзак заповнений ({MAX_INVENTORY}/{MAX_INVENTORY})! Використай 1 або 2."
         game.player.score += self.reward
@@ -184,9 +192,9 @@ class FreezeCrystal(Tile):
     name = "заморозка"
     view = "❄️ "
     walkable = True
-    reward = 5
+    reward: int = 5
 
-    def on_enter(self, game, pos):
+    def on_enter(self, game: Game, pos: Position) -> str | None:
         if not game.player.collect(self.name):
             return f"Рюкзак заповнений ({MAX_INVENTORY}/{MAX_INVENTORY})! Використай 1 або 2."
         game.player.score += self.reward
@@ -195,7 +203,7 @@ class FreezeCrystal(Tile):
 
 
 # Символ у файлі -> клас клітинки
-TILE_TYPES = {
+TILE_TYPES: dict[str, type[Tile]] = {
     cls.symbol: cls
     for cls in (Floor, Wall, Key, Door, Exit, Trap, Portal, CrackedFloor, Ice, Torch, FreezeCrystal)
 }

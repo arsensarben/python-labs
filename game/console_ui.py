@@ -1,7 +1,12 @@
 """Консольний інтерфейс (ConsoleRenderer) та точка запуску гри."""
 
+from __future__ import annotations
+
 import os
 import sys
+from collections.abc import Callable, Collection, Sequence
+from pathlib import Path
+from typing import Any
 
 from .config import (
     COMPLETED_STATUS,
@@ -14,20 +19,21 @@ from .config import (
     TOTAL_LEVELS,
 )
 from .engine import Game, Player
+from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
 from .maze import Maze
-from .storage import load_progress, load_records, save_progress, save_result
-
+from .storage import load_progress, load_records, make_progress_saver, save_progress, save_result
 
 # ===================== Консольний вивід =====================
+
 
 class ConsoleRenderer:
     """Усе, що стосується консолі: малювання поля і ввід. Можна замінити на GUI."""
 
-    PLAYER_VIEW = "😎"
-    END_MESSAGES = {"win": "Перемога! 🏁", "lose": "Ти програв 💀"}
-    ACTIONS = set(DIRECTIONS) | {"E", "Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
+    PLAYER_VIEW: str = "😎"
+    END_MESSAGES: dict[str, str] = {"win": "Перемога! 🏁", "lose": "Ти програв 💀"}
+    ACTIONS: set[str] = set(DIRECTIONS) | {"E", "Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
 
-    def draw(self, game, last_action=None):
+    def draw(self, game: Game, last_action: str | None = None) -> None:
         os.system("cls" if os.name == "nt" else "clear")
         player = game.player
 
@@ -35,7 +41,7 @@ class ConsoleRenderer:
         torches = player.count_item("факел")
         freezes = player.count_item("заморозка")
         bag_info = f"Ф:{torches} З:{freezes} ({len(player.items)}/{MAX_INVENTORY})"
-        effects = []
+        effects: list[str] = []
         if player.torch_ticks > 0:
             effects.append(f"Факел:{player.torch_ticks}")
         if game.freeze_ticks > 0:
@@ -43,7 +49,7 @@ class ConsoleRenderer:
 
         enemies_by_pos = {enemy.pos: enemy for enemy in game.maze.enemies if enemy.alive}
         labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Вороги", "Рюкзак", "Хід")
-        values = (
+        values: tuple[Any, ...] = (
             f"{game.level_index + 1}/{game.total_levels}",
             player.steps,
             f"{explored_pct}%",
@@ -52,10 +58,10 @@ class ConsoleRenderer:
             bag_info + (f" [{' '.join(effects)}]" if effects else ""),
             last_action or "-",
         )
-        print(" | ".join(f"{label}: {value}" for label, value in zip(labels, values)))
+        print(" | ".join(f"{label}: {value}" for label, value in zip(labels, values, strict=True)))
 
-        for y, row in enumerate(game.maze.grid):
-            chars = []
+        for y, row in enumerate(game.maze):
+            chars: list[str] = []
             for x, tile in enumerate(row):
                 pos = (x, y)
                 if pos == player.pos:
@@ -77,19 +83,26 @@ class ConsoleRenderer:
                     chars.append("░░")
             print("".join(chars))
 
-    def ask_action(self):
+    def ask_action(self) -> str:
         while True:
-            action = input("Хід (W/A/S/D), E — чекати, 1/F — факел, 2/Z — заморозка, P/L — сейв, C — експорт, M — GUI, Q — вихід: ").strip().upper()
+            action = (
+                input(
+                    "Хід (W/A/S/D), E — чекати, 1/F — факел, 2/Z — заморозка, "
+                    "P/L — сейв, C — експорт, M — GUI, Q — вихід: "
+                )
+                .strip()
+                .upper()
+            )
             if action in self.ACTIONS:
                 return action
             print("Помилка! Тільки W, A, S, D, E, 1/F, 2/Z, P, L, C, M або Q.")
 
-    def ask_mode(self):
+    def ask_mode(self) -> str:
         """Вибір інтерфейсу на старті: консоль або вікно Pygame."""
         choice = input("Режим гри (1 — Консоль, 2 — Вікно Pygame): ").strip()
         return "gui" if choice == "2" else "console"
 
-    def ask_name(self, reserved_names=()):
+    def ask_name(self, reserved_names: Collection[str] = ()) -> str:
         """Питає ім'я гравця; зарезервовані ніки переможців заборонені."""
         while True:
             raw = input("Ім'я гравця: ").strip()
@@ -99,7 +112,7 @@ class ConsoleRenderer:
                 continue
             return name
 
-    def ask_continue_or_restart(self, level_num, score, steps):
+    def ask_continue_or_restart(self, level_num: int, score: int, steps: int) -> bool:
         """Питає, чи почати заново з 1-го рівня, чи продовжити зі збереженого рівня."""
         while True:
             choice = input(
@@ -112,25 +125,25 @@ class ConsoleRenderer:
                 return True
             print("Введи 1 або 2.")
 
-    def ask_yes(self, question):
+    def ask_yes(self, question: str) -> bool:
         return input(f"{question} (Y — так, інше — ні): ").strip().upper() == "Y"
 
-    def notify(self, messages):
+    def notify(self, messages: Sequence[str]) -> None:
         """Показує повідомлення і чекає Enter (якщо є що показати)."""
         if messages:
             print(*messages, sep="\n")
             input("(Натисни Enter)")
 
-    def show_text(self, text):
+    def show_text(self, text: str) -> None:
         print(text)
 
-    def show_end(self, outcome, lose_reason=None):
+    def show_end(self, outcome: str | None, lose_reason: str | None = None) -> None:
         if outcome == "lose" and lose_reason:
             print(f"{lose_reason} 💀")
             return
-        print(self.END_MESSAGES.get(outcome, "Гру завершено."))
+        print(self.END_MESSAGES.get(outcome or "", "Гру завершено."))
 
-    def show_top(self, records, count=3):
+    def show_top(self, records: Sequence[dict[str, str]], count: int = 3) -> None:
         """Друкує найкращі перемоги за балами."""
         wins = [rec for rec in records if rec.get("result") == "win"]
         wins.sort(key=lambda rec: int(rec.get("score", 0)), reverse=True)
@@ -146,20 +159,56 @@ class ConsoleRenderer:
 
 # ===================== Запуск =====================
 
-def setup_console():
+
+def setup_console() -> None:
     """Налаштовує UTF-8 у терміналі Windows для українського тексту та емодзі."""
     if os.name == "nt":
         import ctypes
+
         ctypes.windll.kernel32.SetConsoleOutputCP(65001)
         ctypes.windll.kernel32.SetConsoleCP(65001)
     for stream in (sys.stdout, sys.stdin, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
 
 
-def run_console_session(game, ui):
+def parse_cli_args(argv: Sequence[str]) -> tuple[str | None, bool, int | None]:
+    """Розбирає аргументи запуску: `<карта.txt>`, `--gui`, `--seed <число>`."""
+    custom_file: str | None = None
+    force_gui = False
+    seed: int | None = None
+
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--gui":
+            force_gui = True
+        elif arg == "--seed" and i + 1 < len(argv):
+            try:
+                seed = int(argv[i + 1])
+            except ValueError:
+                seed = None
+            i += 1
+        elif arg.startswith("--seed="):
+            try:
+                seed = int(arg.split("=", 1)[1])
+            except ValueError:
+                seed = None
+        elif not arg.startswith("--") and custom_file is None:
+            custom_file = arg
+        i += 1
+
+    return custom_file, force_gui, seed
+
+
+def run_console_session(
+    game: Game,
+    ui: ConsoleRenderer,
+    on_level_change: Callable[[Game], None] | None = None,
+) -> str:
     """Ігровий цикл у консолі. Повертає 'over', 'switch' (перехід у GUI) або 'quit'."""
-    last_action = None
+    last_action: str | None = None
     while not game.is_over:
         ui.draw(game, last_action)
         action = ui.ask_action()
@@ -177,44 +226,37 @@ def run_console_session(game, ui):
         elif action == "C":
             messages = [game.export_level()]
         elif action in ("1", "F"):
-            messages = [game.use_item("факел")]
+            used = game.use_item("факел")
+            messages = [used] if used else []
         elif action in ("2", "Z"):
-            messages = [game.use_item("заморозка")]
+            used = game.use_item("заморозка")
+            messages = [used] if used else []
         elif action == "E":
             messages = game.wait()
         else:
             level_before = game.level_index
             messages = game.move(DIRECTIONS[action])
-            if game.level_index != level_before:
-                save_progress(
-                    PROGRESS_FILE,
-                    game.player.name,
-                    game.level_index,
-                    game.player.score,
-                    game.player.steps,
-                    game.player.items,
-                )
+            if game.level_index != level_before and on_level_change is not None:
+                on_level_change(game)
         ui.notify(messages)
     return "over"
 
 
-def main(start_gui=False):
+def main(start_gui: bool = False) -> None:
     setup_console()
     ui = ConsoleRenderer()
 
-    # Якщо передано шлях до .txt карти (наприклад levels/gen_....txt) — запускаємо саме її
-    args = [arg for arg in sys.argv[1:] if not arg.startswith("--")]
-    custom_file = args[0] if args else None
+    custom_file, force_gui, seed = parse_cli_args(sys.argv[1:])
 
     # Перевіряємо сюжетні рівні (та передану карту, якщо є) на старті
-    files_to_check = [custom_file] if custom_file else list(STORY_LEVELS.values())
+    files_to_check: list[str | Path] = [custom_file] if custom_file else list(STORY_LEVELS.values())
     try:
         for path in files_to_check:
             _ = Maze.from_file(path)
-    except FileNotFoundError as error:
-        ui.show_text(f"Помилка: не знайдено файл рівня ({error.filename})!")
+    except LevelLoadError as error:
+        ui.show_text(f"Помилка завантаження рівня: {error}")
         return
-    except ValueError as error:
+    except (InvalidMapError, UnreachableGoalError) as error:
         ui.show_text(f"Помилка рівня: {error}")
         return
 
@@ -239,64 +281,64 @@ def main(start_gui=False):
                 save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
                 Game.delete_save_for(SAVE_FILE, name)
 
-    game = Game(player, custom_file=custom_file, level_index=level_index, total_levels=total_levels)
+    game = Game(player, custom_file=custom_file, level_index=level_index, total_levels=total_levels, seed=seed)
+    on_level_change = make_progress_saver(PROGRESS_FILE)
 
     # Перемикання між консоллю та GUI на одному й тому ж об'єкті Game
-    mode = "gui" if (start_gui or "--gui" in sys.argv) else ui.ask_mode()
+    mode = "gui" if (start_gui or force_gui) else ui.ask_mode()
     result = "quit"
-    gui_ui = None
+    gui_ui: Any = None
 
-    while not game.is_over:
-        if mode == "gui":
-            try:
-                from .gui import PygameRenderer
-            except ImportError:
-                ui.notify(["Для GUI встановіть бібліотеку: python -m pip install pygame-ce"])
-                mode = "console"
-                continue
+    try:
+        while not game.is_over:
+            if mode == "gui":
+                try:
+                    from .gui import PygameRenderer
+                except ImportError:
+                    ui.notify(["Для GUI встановіть бібліотеку: python -m pip install pygame-ce"])
+                    mode = "console"
+                    continue
 
-            gui_ui = PygameRenderer()
-            result = gui_ui.run(
-                game,
-                DIRECTIONS,
-                SAVE_FILE,
-                on_level_change=lambda g: save_progress(
-                    PROGRESS_FILE, g.player.name, g.level_index, g.player.score, g.player.steps, g.player.items
-                ),
-            )
+                gui_ui = PygameRenderer()
+                result = gui_ui.run(
+                    game,
+                    DIRECTIONS,
+                    SAVE_FILE,
+                    on_level_change=on_level_change,
+                )
+                if result == "switch":
+                    gui_ui.close()
+                    gui_ui = None
+                    mode = "console"
+                    continue
+                break
+
+            result = run_console_session(game, ui, on_level_change=on_level_change)
             if result == "switch":
-                gui_ui.close()
-                gui_ui = None
-                mode = "console"
+                mode = "gui"
                 continue
             break
 
-        result = run_console_session(game, ui)
-        if result == "switch":
-            mode = "gui"
-            continue
-        break
+        if result == "over" or game.is_over:
+            save_result(
+                RESULTS_FILE,
+                name=game.player.name,
+                result=game.outcome,
+                steps=game.player.steps,
+                score=game.player.score,
+                level=game.level_index + 1,
+            )
+            if game.outcome == "win" and not game.custom_file:
+                save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)
+                game.delete_save(SAVE_FILE)
 
-    if result == "over" or game.is_over:
-        save_result(
-            RESULTS_FILE,
-            name=game.player.name,
-            result=game.outcome,
-            steps=game.player.steps,
-            score=game.player.score,
-            level=game.level_index + 1,
-        )
-        if game.outcome == "win" and not game.custom_file:
-            save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)  # нік резервується після повної перемоги
-            game.delete_save(SAVE_FILE)
-
-        records = load_records(RESULTS_FILE)
+            records = load_records(RESULTS_FILE)
+            if gui_ui is not None:
+                gui_ui.show_end(game, records)
+            else:
+                ui.draw(game)
+                ui.show_end(game.outcome, game.lose_reason)
+                ui.show_top(records)
+    finally:
         if gui_ui is not None:
-            gui_ui.show_end(game, records)
-        else:
-            ui.draw(game)
-            ui.show_end(game.outcome, game.lose_reason)
-            ui.show_top(records)
-
-    if gui_ui is not None:
-        gui_ui.close()
+            gui_ui.close()

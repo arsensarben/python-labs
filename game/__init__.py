@@ -18,10 +18,13 @@ from .config import (
     TORCH_VISION_RADIUS,
     TOTAL_LEVELS,
     VISION_RADIUS,
+    Direction,
+    Position,
 )
-from .console_ui import ConsoleRenderer, main, run_console_session, setup_console
+from .console_ui import ConsoleRenderer, main, parse_cli_args, run_console_session, setup_console
 from .enemies import ENEMY_CLASSES, Enemy, Minotaur, Stalker
-from .engine import Game, Player
+from .engine import Game, Player, require_active_game
+from .exceptions import InvalidMapError, LevelLoadError, MazeError, SaveLoadError, UnreachableGoalError
 from .maze import (
     Maze,
     build_maze_from_field,
@@ -30,7 +33,7 @@ from .maze import (
     load_maze,
     validate_layout,
 )
-from .storage import load_progress, load_records, save_progress, save_result
+from .storage import load_progress, load_records, make_progress_saver, save_progress, save_result
 from .tiles import (
     TILE_TYPES,
     CrackedFloor,
@@ -52,6 +55,7 @@ __all__ = [
     "ConsoleRenderer",
     "CrackedFloor",
     "DIRECTIONS",
+    "Direction",
     "Door",
     "ENEMY_CLASSES",
     "ENEMY_KILL_BONUS",
@@ -64,18 +68,23 @@ __all__ = [
     "FreezeCrystal",
     "Game",
     "Ice",
+    "InvalidMapError",
     "Key",
     "LEVELS_DIR",
+    "LevelLoadError",
     "MAX_INVENTORY",
     "MINOTAUR_STUN_TURNS",
     "Maze",
+    "MazeError",
     "Minotaur",
     "PROGRESS_FILE",
     "Player",
     "Portal",
+    "Position",
     "RESULTS_FILE",
     "SAVE_FILE",
     "STORY_LEVELS",
+    "SaveLoadError",
     "Stalker",
     "TILE_TYPES",
     "TORCH_DURATION",
@@ -84,6 +93,7 @@ __all__ = [
     "Tile",
     "Torch",
     "Trap",
+    "UnreachableGoalError",
     "VISION_RADIUS",
     "Wall",
     "build_maze_from_field",
@@ -93,6 +103,9 @@ __all__ = [
     "load_progress",
     "load_records",
     "main",
+    "make_progress_saver",
+    "parse_cli_args",
+    "require_active_game",
     "run_console_session",
     "save_progress",
     "save_result",

@@ -1,60 +1,82 @@
-"""Вороги лабіринту: базовий Enemy, переслідувач Stalker (BFS) та Minotaur."""
+"""Вороги лабіринту: абстрактний Enemy (ABC), переслідувач Stalker (BFS) та Minotaur."""
+
+from __future__ import annotations
 
 import random
+from abc import ABC, abstractmethod
 from collections import deque
+from collections.abc import Collection
+from typing import TYPE_CHECKING
 
-from .config import DIRECTIONS, TORCH_VISION_RADIUS
+from .config import TORCH_VISION_RADIUS, Direction, Position
+
+if TYPE_CHECKING:
+    from .engine import Player
+    from .maze import Maze
 
 
 # ===================== Вороги =====================
 
-class Enemy:
-    """Базовий ворог у лабіринті. Підкласи визначають алгоритм пошуку шляху."""
 
-    symbol = "?"
-    name = "ворог"
-    view = "👾"
-    steps_per_turn = 1
+class Enemy(ABC):
+    """Абстрактний базовий ворог у лабіринті. Підкласи реалізують алгоритм вибору кроку."""
 
-    def __init__(self, pos):
-        self.pos = pos
-        self.home_pos = pos
-        self.alive = True
-        self.chase_ticks = 0
-        self.stun_ticks = 0
-        self.charge_dir = None
+    symbol: str = "?"
+    name: str = "ворог"
+    view: str = "👾"
+    steps_per_turn: int = 1
 
-    def is_aggro(self, player):
+    def __init__(self, pos: Position) -> None:
+        self.pos: Position = pos
+        self.home_pos: Position = pos
+        self.alive: bool = True
+        self.chase_ticks: int = 0
+        self.stun_ticks: int = 0
+        self.charge_dir: Direction | None = None
+
+    def is_aggro(self, player: Player) -> bool:
         """Ворог бачить гравця лише тоді, коли сам перебуває в зоні видимості (поза туманом війни)."""
         return player.can_see(self.pos)
 
-    def _wander_step(self, maze, occupied):
+    def _wander_step(
+        self,
+        maze: Maze,
+        occupied: Collection[Position],
+        rng: random.Random | None = None,
+    ) -> Position | None:
         """Випадковий безпечний крок поблизу точки спавну, поки гравець далеко."""
-        cx, cy = self.pos
-        candidates = []
-        for dx, dy in DIRECTIONS.values():
-            nxt = (cx + dx, cy + dy)
-            if nxt not in maze or nxt in occupied:
+        candidates: list[Position] = []
+        for nxt in maze.neighbors(self.pos):
+            if nxt in occupied:
                 continue
             if maze.get_tile(nxt).symbol in ("#", "D", "X", "~", "="):
                 continue
             if abs(nxt[0] - self.home_pos[0]) + abs(nxt[1] - self.home_pos[1]) <= 4:
                 candidates.append(nxt)
-        return random.choice(candidates) if candidates else None
+        if not candidates:
+            return None
+        chooser = rng.choice if rng is not None else random.choice
+        return chooser(candidates)
 
-    def can_step_on(self, maze, pos, occupied):
+    def can_step_on(self, maze: Maze, pos: Position, occupied: Collection[Position]) -> bool:
         """Чи може ворог зайти у клітинку (стіни, двері й інші живі вороги блокують)."""
         if pos not in maze or pos in occupied:
             return False
         return maze.get_tile(pos).symbol not in ("#", "D")
 
-    def _bfs_next_step(self, maze, target_pos, occupied, blocked_symbols):
+    def _bfs_next_step(
+        self,
+        maze: Maze,
+        target_pos: Position,
+        occupied: Collection[Position],
+        blocked_symbols: Collection[str],
+    ) -> Position | None:
         """Повертає перший крок найкоротшого шляху BFS до target_pos, оминаючи blocked_symbols."""
         if self.pos == target_pos:
             return None
 
-        queue = deque([self.pos])
-        parent = {self.pos: None}
+        queue: deque[Position] = deque([self.pos])
+        parent: dict[Position, Position | None] = {self.pos: None}
         found = False
 
         while queue:
@@ -62,10 +84,8 @@ class Enemy:
             if cur == target_pos:
                 found = True
                 break
-            cx, cy = cur
-            for dx, dy in DIRECTIONS.values():
-                nxt = (cx + dx, cy + dy)
-                if nxt in parent or nxt not in maze:
+            for nxt in maze.neighbors(cur):
+                if nxt in parent:
                     continue
                 if nxt != target_pos and nxt in occupied:
                     continue
@@ -78,18 +98,27 @@ class Enemy:
             return None
 
         step = target_pos
-        while parent[step] != self.pos:
-            step = parent[step]
+        while True:
+            prev = parent[step]
+            if prev is None or prev == self.pos:
+                break
+            step = prev
         return step
 
-    def choose_step(self, maze, target_pos, occupied, in_sight=True):
+    @abstractmethod
+    def choose_step(
+        self,
+        maze: Maze,
+        target_pos: Position,
+        occupied: Collection[Position],
+        in_sight: bool = True,
+    ) -> Position | None:
         """Повертає наступну клітинку (x, y) або None, якщо кроку немає."""
-        return None
 
-    def __str__(self):
+    def __str__(self) -> str:
         return self.view
 
-    def __repr__(self):
+    def __repr__(self) -> str:
         return f"{type(self).__name__}(pos={self.pos}, alive={self.alive})"
 
 
@@ -101,7 +130,13 @@ class Stalker(Enemy):
     view = "🥷"
     steps_per_turn = 1
 
-    def choose_step(self, maze, target_pos, occupied, in_sight=True):
+    def choose_step(
+        self,
+        maze: Maze,
+        target_pos: Position,
+        occupied: Collection[Position],
+        in_sight: bool = True,
+    ) -> Position | None:
         # У темряві поза оглядом гравця не лізе ще й на крихку підлогу (~) та лід (=)
         blocked = {"#", "D", "X"} if in_sight else {"#", "D", "X", "~", "="}
         return self._bfs_next_step(maze, target_pos, occupied, blocked)
@@ -115,7 +150,7 @@ class Minotaur(Enemy):
     view = "🐂"
     steps_per_turn = 1
 
-    def find_charge_dir(self, maze, target_pos):
+    def find_charge_dir(self, maze: Maze, target_pos: Position) -> Direction | None:
         """Якщо ціль на одній прямій без стін і дверей — повертає напрямок тарана."""
         sx, sy = self.pos
         tx, ty = target_pos
@@ -133,7 +168,13 @@ class Minotaur(Enemy):
             cy += dy
         return (dx, dy)
 
-    def choose_step(self, maze, target_pos, occupied, in_sight=True):
+    def choose_step(
+        self,
+        maze: Maze,
+        target_pos: Position,
+        occupied: Collection[Position],
+        in_sight: bool = True,
+    ) -> Position | None:
         sx, sy = self.pos
         tx, ty = target_pos
         blocked = ("#", "D") if in_sight else ("#", "D", "X", "~", "=")
@@ -152,4 +193,4 @@ class Minotaur(Enemy):
         return None
 
 
-ENEMY_CLASSES = {cls.symbol: cls for cls in (Stalker, Minotaur)}
+ENEMY_CLASSES: dict[str, type[Enemy]] = {cls.symbol: cls for cls in (Stalker, Minotaur)}

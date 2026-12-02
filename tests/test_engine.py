@@ -1,0 +1,209 @@
+"""Модульні тести ігрового рушія: Player, Tile-поліморфізм, інвентар, ефекти, декоратор і збереження."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+from game import (
+    DIRECTIONS,
+    FREEZE_DURATION,
+    MAX_INVENTORY,
+    TORCH_DURATION,
+    TORCH_VISION_RADIUS,
+    VISION_RADIUS,
+    Game,
+    Player,
+    SaveLoadError,
+    Trap,
+)
+
+
+def test_player_score_property_and_inventory_capacity() -> None:
+    """Перевіряє @property score із валідацією та обмеження місткості рюкзака."""
+    player = Player("Тезей")
+    player.score = 50
+    assert player.score == 50
+    with pytest.raises(ValueError, match="від'ємними"):
+        player.score = -1
+
+    assert player.collect("ключ") is True
+    assert player.has("ключ") is True
+    assert player.items == ()  # ключ у кишені, не займає слот рюкзака
+
+    for _ in range(MAX_INVENTORY):
+        assert player.collect("факел") is True
+    assert player.collect("заморозка") is False
+    assert len(player.items) == MAX_INVENTORY
+
+
+def test_key_door_and_win_flow(make_game: Callable[..., Game]) -> None:
+    """Двері відчиняються з ключем, а вихід завершує гру перемогою."""
+    game = make_game(
+        [
+            "#######",
+            "#@K.DE#",
+            "#######",
+        ]
+    )
+    assert game.keys_left() == 1
+    assert game.move(DIRECTIONS["D"]) == ["Ти підібрав ключ! +10 балів"]
+    assert game.player.score == 10
+    assert game.keys_left() == 0
+
+    game.move(DIRECTIONS["D"])  # .
+    game.move(DIRECTIONS["D"])  # D -> відчиняється назавжди
+    game.move(DIRECTIONS["D"])  # E -> перемога
+    assert game.is_over is True
+    assert game.outcome == "win"
+    assert game.player.score == 110
+
+
+def test_door_blocks_without_key(make_game: Callable[..., Game]) -> None:
+    """Без ключа гравець не може зайти на двері D і не витрачає крок."""
+    game = make_game(
+        [
+            "#######",
+            "#@D..E#",
+            "#K....#",
+            "#######",
+        ]
+    )
+    messages = game.move(DIRECTIONS["D"])
+    assert messages == ["Двері зачинено! Знайди ключ 'K'."]
+    assert game.player.pos == (1, 1)
+    assert game.player.steps == 0
+
+
+def test_portal_teleports_without_infinite_loop(make_game: Callable[..., Game]) -> None:
+    """Парний портал миттєво переносить гравця на другий портал без повторного спрацьовування."""
+    game = make_game(
+        [
+            "########",
+            "#@O..OE#",
+            "########",
+        ]
+    )
+    messages = game.move(DIRECTIONS["D"])
+    assert messages == ["Телепортація крізь портал!"]
+    assert game.player.pos == (5, 1)
+
+
+def test_cracked_floor_normal_and_with_freeze(make_game: Callable[..., Game]) -> None:
+    """Крихка підлога без заморозки стає пасткою X, а під заморозкою витримує гравця."""
+    game = make_game(
+        [
+            "########",
+            "#@*~~.E#",
+            "########",
+        ]
+    )
+    # Підбираємо заморозку і активуємо її
+    game.move(DIRECTIONS["D"])  # *
+    msg = game.use_item("заморозка")
+    assert msg is not None and str(FREEZE_DURATION) in msg
+    assert game.freeze_ticks == FREEZE_DURATION
+
+    # Під заморозкою перша крихка підлога не перетворюється на пастку
+    msgs_frozen = game.move(DIRECTIONS["D"])
+    assert "завдяки заморозці" in msgs_frozen[0]
+    assert not isinstance(game.maze[3, 1], Trap)
+
+    # Скидаємо заморозку — наступна крихка підлога тріскає й стає пасткою X
+    game.freeze_ticks = 0
+    msgs_cracked = game.move(DIRECTIONS["D"])
+    assert "тріснула" in msgs_cracked[0]
+    assert isinstance(game.maze[4, 1], Trap)
+
+
+def test_ice_slides_player_one_extra_cell(make_game: Callable[..., Game]) -> None:
+    """Лід переносить гравця на 1 додаткову клітинку за напрямком руху."""
+    game = make_game(
+        [
+            "#######",
+            "#@=..E#",
+            "#######",
+        ]
+    )
+    messages = game.move(DIRECTIONS["D"])
+    assert messages == ["Ковзання по льоду!"]
+    assert game.player.pos == (3, 1)
+
+
+def test_torch_extends_vision_and_ticks_down(make_game: Callable[..., Game]) -> None:
+    """Факел збільшує радіус огляду до TORCH_VISION_RADIUS на TORCH_DURATION ходів."""
+    game = make_game(
+        [
+            "########",
+            "#@T...E#",
+            "########",
+        ]
+    )
+    assert game.player.vision_radius == VISION_RADIUS
+    game.move(DIRECTIONS["D"])  # підібрали факел (+5)
+    assert game.player.score == 5
+
+    msg = game.use_item("факел")
+    assert msg is not None and str(TORCH_VISION_RADIUS) in msg
+    assert game.player.vision_radius == TORCH_VISION_RADIUS
+    assert game.player.torch_ticks == TORCH_DURATION
+
+    game.wait()
+    assert game.player.torch_ticks == TORCH_DURATION - 1
+
+
+def test_require_active_game_decorator_blocks_actions_after_lose(make_game: Callable[..., Game]) -> None:
+    """Декоратор @require_active_game зупиняє move, wait і use_item після завершення партії."""
+    game = make_game(
+        [
+            "#######",
+            "#@X..E#",
+            "#....E#",
+            "#######",
+        ]
+    )
+    game.move(DIRECTIONS["D"])  # пастка -> lose
+    assert game.is_over is True
+    assert game.outcome == "lose"
+    steps_at_death = game.player.steps
+
+    assert game.move(DIRECTIONS["A"]) == []
+    assert game.wait() == []
+    assert game.use_item("факел") == "Гру вже завершено."
+    assert game.player.steps == steps_at_death
+
+
+def test_save_load_corrupted_and_export(make_game: Callable[..., Game], tmp_path: Path) -> None:
+    """Перевіряє pickle-збереження, обробку SaveLoadError на битих даних та експорт мапи."""
+    game = make_game(
+        [
+            "#######",
+            "#@K..E#",
+            "#######",
+        ]
+    )
+    save_file = tmp_path / "savegame.pkl"
+    game.move(DIRECTIONS["D"])  # підібрали ключ, pos=(2, 1), score=10
+    assert game.save(save_file) == "Гру збережено."
+
+    game.move(DIRECTIONS["D"])  # pos=(3, 1)
+    assert game.player.pos == (3, 1)
+
+    assert game.load(save_file) == "Гру завантажено."
+    assert game.player.pos == (2, 1)
+    assert game.player.score == 10
+
+    # Битий файл збереження -> read_saves підіймає SaveLoadError, load повертає дружнє повідомлення
+    bad_file = tmp_path / "corrupt.pkl"
+    bad_file.write_bytes(b"not-a-valid-pickle")
+    with pytest.raises(SaveLoadError):
+        Game.read_saves(bad_file)
+    assert "пошкоджене" in game.load(bad_file)
+
+    # Експорт рівня у тимчасову папку
+    exported_msg = game.export_level(folder=tmp_path / "exported")
+    exported_files = list((tmp_path / "exported").glob("gen_lvl*.txt"))
+    assert len(exported_files) == 1
+    assert exported_files[0].name in exported_msg
