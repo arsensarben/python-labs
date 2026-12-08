@@ -22,6 +22,7 @@ from .config import (
     Position,
 )
 from .console_ui import ConsoleRenderer, main, parse_cli_args, run_console_session, setup_console
+from .dungeon import Room, generate_dungeon_field, generate_dungeon_layout
 from .enemies import ENEMY_CLASSES, Enemy, Minotaur, Stalker
 from .engine import Game, Player, require_active_game
 from .exceptions import InvalidMapError, LevelLoadError, MazeError, SaveLoadError, UnreachableGoalError
@@ -82,6 +83,7 @@ __all__ = [
     "Portal",
     "Position",
     "RESULTS_FILE",
+    "Room",
     "SAVE_FILE",
     "STORY_LEVELS",
     "SaveLoadError",
@@ -98,6 +100,8 @@ __all__ = [
     "Wall",
     "build_maze_from_field",
     "find_cells",
+    "generate_dungeon_field",
+    "generate_dungeon_layout",
     "generate_level_field",
     "load_maze",
     "load_progress",

@@ -175,12 +175,14 @@ class Game:
         level_index: int = 0,
         total_levels: int = TOTAL_LEVELS,
         seed: int | None = None,
+        level_style: str | None = None,
     ) -> None:
         self.player: Player = player
         self.custom_file: str | None = str(custom_file) if custom_file is not None else None
         self.total_levels: int = 1 if self.custom_file else total_levels
         self.level_index: int = level_index
         self.seed: int | None = seed
+        self.level_style: str | None = level_style
         self.outcome: str | None = None  # None, "win" або "lose"
         self.lose_reason: str | None = None
         self.freeze_ticks: int = 0
@@ -191,11 +193,11 @@ class Game:
     def _create_level_maze(self) -> Maze:
         if self.custom_file:
             return Maze.from_file(self.custom_file)
-        if self.level_index in STORY_LEVELS:
+        if self.level_style is None and self.level_index in STORY_LEVELS:
             # 1-й (навчальний) та 10-й (фінальний) рівні беруться з папки levels/
             return Maze.from_file(STORY_LEVELS[self.level_index])
         level_seed = None if self.seed is None else self.seed + self.level_index
-        return Maze.generate(self.level_index + 1, seed=level_seed)
+        return Maze.generate(self.level_index + 1, seed=level_seed, style=self.level_style)
 
     def _load_level(self) -> None:
         self.maze = self._create_level_maze()
@@ -471,6 +473,7 @@ class Game:
             "custom_file": self.custom_file,
             "total_levels": self.total_levels,
             "freeze_ticks": self.freeze_ticks,
+            "level_style": self.level_style,
         }
         with file_path.open("wb") as f:
             pickle.dump(saves, f)
@@ -512,6 +515,7 @@ class Game:
         self.custom_file = str(saved_custom) if saved_custom else self.custom_file
         self.total_levels = int(state.get("total_levels", self.total_levels))
         self.freeze_ticks = int(state.get("freeze_ticks", 0))
+        self.level_style = state.get("level_style", self.level_style)
         self.outcome = None
         self.lose_reason = None
         return "Гру завантажено."

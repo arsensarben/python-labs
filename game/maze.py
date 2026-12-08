@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import overload
 
 from .config import DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
+from .dungeon import generate_dungeon_field
 from .enemies import ENEMY_CLASSES, Enemy
 from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
 from .tiles import TILE_TYPES, Door, Exit, Key, Tile
@@ -99,17 +100,23 @@ class Maze:
         return ("S", "M", "M")
 
     @classmethod
-    def generate(cls, level_num: int, seed: int | None = None) -> Maze:
+    def generate(cls, level_num: int, seed: int | None = None, style: str | None = None) -> Maze:
         """Генерує великий прохідний рівень під номером level_num (1..10).
 
-        Параметр seed дозволяє відтворювати ідентичну карту (корисно для тестів і налагодження).
+        Рівні 2..5 за замовчуванням — коридорні лабіринти (Growing Tree),
+        рівні 6..9 — кімнатні підземелля (BSP + остовне дерево Пріма).
+        Параметр style ('maze' або 'dungeon') дозволяє явно обрати генератор.
         """
         width = 21 + round((level_num - 1) * 7 / 9) * 2  # від 21 до 35 (непарне для DFS)
         height = 13 + round((level_num - 1) * 4 / 9) * 2  # від 13 до 21
         traps = 2 + level_num
         enemy_symbols = cls.enemy_plan_for_level(level_num)
-        field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols, seed=seed)
-        return build_maze_from_field(field, f"generated-{level_num}")
+        chosen_style = style or ("dungeon" if level_num >= 6 else "maze")
+        if chosen_style == "dungeon":
+            field = generate_dungeon_field(width, height, traps, enemy_symbols=enemy_symbols, seed=seed)
+        else:
+            field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols, seed=seed)
+        return build_maze_from_field(field, f"generated-{chosen_style}-{level_num}")
 
     def get_tile(self, pos: Position) -> Tile:
         x, y = pos

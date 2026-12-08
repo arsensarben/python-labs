@@ -173,17 +173,22 @@ def setup_console() -> None:
             reconfigure(encoding="utf-8", errors="replace")
 
 
-def parse_cli_args(argv: Sequence[str]) -> tuple[str | None, bool, int | None]:
-    """Розбирає аргументи запуску: `<карта.txt>`, `--gui`, `--seed <число>`."""
+def parse_cli_args(argv: Sequence[str]) -> tuple[str | None, bool, int | None, str | None]:
+    """Розбирає аргументи запуску: `<карта.txt>`, `--gui`, `--seed <число>`, `--dungeon` / `--maze`."""
     custom_file: str | None = None
     force_gui = False
     seed: int | None = None
+    level_style: str | None = None
 
     i = 0
     while i < len(argv):
         arg = argv[i]
         if arg == "--gui":
             force_gui = True
+        elif arg == "--dungeon":
+            level_style = "dungeon"
+        elif arg == "--maze":
+            level_style = "maze"
         elif arg == "--seed" and i + 1 < len(argv):
             try:
                 seed = int(argv[i + 1])
@@ -199,7 +204,7 @@ def parse_cli_args(argv: Sequence[str]) -> tuple[str | None, bool, int | None]:
             custom_file = arg
         i += 1
 
-    return custom_file, force_gui, seed
+    return custom_file, force_gui, seed, level_style
 
 
 def run_console_session(
@@ -246,7 +251,7 @@ def main(start_gui: bool = False) -> None:
     setup_console()
     ui = ConsoleRenderer()
 
-    custom_file, force_gui, seed = parse_cli_args(sys.argv[1:])
+    custom_file, force_gui, seed, level_style = parse_cli_args(sys.argv[1:])
 
     # Перевіряємо сюжетні рівні (та передану карту, якщо є) на старті
     files_to_check: list[str | Path] = [custom_file] if custom_file else list(STORY_LEVELS.values())
@@ -281,7 +286,14 @@ def main(start_gui: bool = False) -> None:
                 save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
                 Game.delete_save_for(SAVE_FILE, name)
 
-    game = Game(player, custom_file=custom_file, level_index=level_index, total_levels=total_levels, seed=seed)
+    game = Game(
+        player,
+        custom_file=custom_file,
+        level_index=level_index,
+        total_levels=total_levels,
+        seed=seed,
+        level_style=level_style,
+    )
     on_level_change = make_progress_saver(PROGRESS_FILE)
 
     # Перемикання між консоллю та GUI на одному й тому ж об'єкті Game

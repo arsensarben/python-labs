@@ -63,14 +63,19 @@ def test_progress_save_load_and_closure_factory(make_game: Callable[..., Game], 
 @pytest.mark.parametrize(
     ("argv", "expected"),
     [
-        ([], (None, False, None)),
-        (["--gui"], (None, True, None)),
-        (["levels/level_10_boss.txt", "--gui"], ("levels/level_10_boss.txt", True, None)),
-        (["--seed", "42", "--gui"], (None, True, 42)),
-        (["--seed=99", "custom.txt"], ("custom.txt", False, 99)),
-        (["--seed", "invalid"], (None, False, None)),
+        ([], (None, False, None, None)),
+        (["--gui"], (None, True, None, None)),
+        (["levels/level_10_boss.txt", "--gui"], ("levels/level_10_boss.txt", True, None, None)),
+        (["--seed", "42", "--gui"], (None, True, 42, None)),
+        (["--seed=99", "custom.txt"], ("custom.txt", False, 99, None)),
+        (["--seed", "invalid"], (None, False, None, None)),
+        (["--dungeon", "--seed", "7", "--gui"], (None, True, 7, "dungeon")),
+        (["--maze"], (None, False, None, "maze")),
     ],
 )
-def test_parse_cli_args(argv: list[str], expected: tuple[str | None, bool, int | None]) -> None:
-    """Перевіряє розбір CLI-аргументів запуску гри (файл, --gui, --seed)."""
+def test_parse_cli_args(
+    argv: list[str],
+    expected: tuple[str | None, bool, int | None, str | None],
+) -> None:
+    """Перевіряє розбір CLI-аргументів запуску гри (файл, --gui, --seed, --dungeon/--maze)."""
     assert parse_cli_args(argv) == expected
