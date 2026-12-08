@@ -1,14 +1,14 @@
-"""Модульні тести ворогів: Сталкер (BFS), Мінотавр (таран і оглушення), туман війни та пастки."""
+"""Модульні тести ворогів: Ереб (BFS), Мінотавр (таран і оглушення), туман війни та пастки."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 
-from game import ENEMY_KILL_BONUS, MINOTAUR_STUN_TURNS, Floor, Game, Minotaur, Stalker
+from game import ENEMY_KILL_BONUS, MINOTAUR_STUN_TURNS, Erebus, Floor, Game, Minotaur
 
 
-def test_stalker_uses_bfs_around_trap(make_game: Callable[..., Game]) -> None:
-    """Сталкер знаходить найкоротший безпечний шлях BFS в обхід пастки X."""
+def test_erebus_uses_bfs_around_trap(make_game: Callable[..., Game]) -> None:
+    """Ереб знаходить найкоротший безпечний шлях BFS в обхід пастки X."""
     game = make_game(
         [
             "#########",
@@ -17,19 +17,19 @@ def test_stalker_uses_bfs_around_trap(make_game: Callable[..., Game]) -> None:
             "#########",
         ]
     )
-    stalker = game.maze.enemies[0]
-    assert isinstance(stalker, Stalker)
-    assert stalker.pos == (5, 1)
+    erebus = game.maze.enemies[0]
+    assert isinstance(erebus, Erebus)
+    assert erebus.pos == (5, 1)
 
-    # Гравець чекає: Сталкер у зоні видимості (відстань 4 <= 4) має обійти X через ряд нижче або ліворуч
+    # Гравець чекає: Ереб у зоні видимості (відстань 4 <= 4) має обійти X через ряд нижче або ліворуч
     game.wait()
-    assert stalker.alive is True
-    assert stalker.pos in {(4, 1), (5, 2)}
+    assert erebus.alive is True
+    assert erebus.pos in {(4, 1), (5, 2)}
 
-    # Наступного ходу Сталкер точно не заходить у пастку (3, 1)
+    # Наступного ходу Ереб точно не заходить у пастку (3, 1)
     game.wait()
-    assert stalker.alive is True
-    assert stalker.pos != (3, 1)
+    assert erebus.alive is True
+    assert erebus.pos != (3, 1)
 
 
 def test_minotaur_charges_wall_and_gets_stunned(make_game: Callable[..., Game]) -> None:
@@ -90,14 +90,14 @@ def test_freeze_stops_enemies_and_allows_passing_through(make_game: Callable[...
             "########",
         ]
     )
-    stalker = game.maze.enemies[0]
+    erebus = game.maze.enemies[0]
     game.player.collect("заморозка")
     game.use_item("заморозка")
 
-    start_enemy_pos = stalker.pos
+    start_enemy_pos = erebus.pos
     game.move((1, 0))  # підбираємо *
-    assert stalker.pos == start_enemy_pos
+    assert erebus.pos == start_enemy_pos
 
-    game.move((1, 0))  # стаємо просто на клітинку замороженого Сталкера
+    game.move((1, 0))  # стаємо просто на клітинку замороженого Ереба
     assert game.is_over is False
     assert game.player.pos == start_enemy_pos

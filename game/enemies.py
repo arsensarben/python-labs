@@ -1,4 +1,4 @@
-"""Вороги лабіринту: абстрактний Enemy (ABC), переслідувач Stalker (BFS) та Minotaur."""
+"""Вороги лабіринту: абстрактний Enemy (ABC), тіньова примара Erebus (BFS) та Minotaur."""
 
 from __future__ import annotations
 
@@ -122,12 +122,12 @@ class Enemy(ABC):
         return f"{type(self).__name__}(pos={self.pos}, alive={self.alive})"
 
 
-class Stalker(Enemy):
-    """Переслідувач (S): шукає найкоротший безпечний шлях до гравця через BFS (обходить X)."""
+class Erebus(Enemy):
+    """Ереб (S): тіньова примара, шукає найкоротший безпечний шлях до гравця через BFS (обходить X)."""
 
     symbol = "S"
-    name = "переслідувач"
-    view = "🥷"
+    name = "Ереб"
+    view = "👻"
     steps_per_turn = 1
 
     def choose_step(
@@ -193,4 +193,4 @@ class Minotaur(Enemy):
         return None
 
 
-ENEMY_CLASSES: dict[str, type[Enemy]] = {cls.symbol: cls for cls in (Stalker, Minotaur)}
+ENEMY_CLASSES: dict[str, type[Enemy]] = {cls.symbol: cls for cls in (Erebus, Minotaur)}

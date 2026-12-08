@@ -23,7 +23,7 @@ from .config import (
 )
 from .console_ui import ConsoleRenderer, main, parse_cli_args, run_console_session, setup_console
 from .dungeon import Room, generate_dungeon_field, generate_dungeon_layout
-from .enemies import ENEMY_CLASSES, Enemy, Minotaur, Stalker
+from .enemies import ENEMY_CLASSES, Enemy, Erebus, Minotaur
 from .engine import Game, Player, require_active_game
 from .exceptions import InvalidMapError, LevelLoadError, MazeError, SaveLoadError, UnreachableGoalError
 from .maze import (
@@ -63,6 +63,7 @@ __all__ = [
     "ENEMY_MIN_SPAWN_DIST",
     "ENEMY_REST_INTERVAL",
     "Enemy",
+    "Erebus",
     "Exit",
     "FREEZE_DURATION",
     "Floor",
@@ -87,7 +88,6 @@ __all__ = [
     "SAVE_FILE",
     "STORY_LEVELS",
     "SaveLoadError",
-    "Stalker",
     "TILE_TYPES",
     "TORCH_DURATION",
     "TORCH_VISION_RADIUS",

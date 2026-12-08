@@ -60,8 +60,8 @@ COLORS: dict[str, Color] = {
     "torch": (255, 155, 45),
     "freeze": (98, 215, 255),
     "freeze_dark": (54, 155, 215),
-    "stalker": (175, 72, 230),
-    "stalker_eye": (255, 78, 115),
+    "erebus": (168, 86, 245),
+    "erebus_eye": (255, 62, 126),
     "minotaur": (212, 72, 56),
     "minotaur_horn": (242, 220, 178),
     "enemy_frozen": (120, 212, 255),
@@ -212,39 +212,37 @@ class PygameRenderer:
                 pygame.draw.circle(self.screen, COLORS["key"], (cx, cy - 2), max(3, s // 11))
                 pygame.draw.rect(self.screen, COLORS["key"], (cx - 2, cy, 4, max(4, s // 6)))
             elif symbol == "X":
-                plate = rect.inflate(-s // 5, -s // 5)
-                pygame.draw.rect(self.screen, (26, 20, 26), plate, border_radius=4)
-                pygame.draw.rect(self.screen, (115, 36, 48), plate, 1, border_radius=4)
-                m = max(7, s // 4)
-                pygame.draw.line(
-                    self.screen, COLORS["trap"], (rect.left + m, rect.top + m), (rect.right - m, rect.bottom - m), 4
-                )
-                pygame.draw.line(
-                    self.screen, COLORS["trap"], (rect.right - m, rect.top + m), (rect.left + m, rect.bottom - m), 4
-                )
-                pygame.draw.line(
-                    self.screen,
-                    COLORS["trap_shine"],
-                    (rect.left + m + 1, rect.top + m + 1),
-                    (rect.right - m - 1, rect.bottom - m - 1),
-                    1,
-                )
-                pygame.draw.line(
-                    self.screen,
-                    COLORS["trap_shine"],
-                    (rect.right - m - 1, rect.top + m + 1),
-                    (rect.left + m + 1, rect.bottom - m - 1),
-                    1,
-                )
-                pygame.draw.circle(self.screen, COLORS["trap_shine"], (cx, cy), max(2, s // 12))
+                # Механічний люк із 4 об'ємними сталевими шипами
+                u = s / 44.0
+                plate = rect.inflate(-max(6, int(8 * u)), -max(6, int(8 * u)))
+                pygame.draw.rect(self.screen, (22, 16, 24), plate, border_radius=4)
+                pygame.draw.rect(self.screen, (128, 40, 52), plate, max(1, int(1.5 * u)), border_radius=4)
+                for dx_sp, dy_sp in ((-7, -7), (7, -7), (-7, 7), (7, 7)):
+                    sx_p, sy_p = int(cx + dx_sp * u), int(cy + dy_sp * u)
+                    spike_pts = [
+                        (sx_p, int(sy_p - 5 * u)),
+                        (int(sx_p + 4 * u), int(sy_p + 4 * u)),
+                        (int(sx_p - 4 * u), int(sy_p + 4 * u)),
+                    ]
+                    pygame.draw.polygon(self.screen, COLORS["trap"], spike_pts)
+                    pygame.draw.polygon(self.screen, COLORS["trap_shine"], spike_pts, 1)
             elif symbol == "E":
-                outer = rect.inflate(-s // 7, -s // 7)
-                pygame.draw.rect(self.screen, (24, 68, 50), outer, border_radius=6)
-                pygame.draw.rect(self.screen, COLORS["exit"], outer, 2, border_radius=6)
-                mid = rect.inflate(-s // 3, -s // 3)
-                pygame.draw.rect(self.screen, COLORS["exit"], mid, 2, border_radius=4)
-                core = rect.inflate(-s // 2, -s // 2)
-                pygame.draw.rect(self.screen, COLORS["exit_glow"], core, border_radius=3)
+                # Античний кам'яний спуск зі світними смарагдовими сходинками
+                u = s / 44.0
+                outer = rect.inflate(-max(5, int(6 * u)), -max(5, int(6 * u)))
+                pygame.draw.rect(self.screen, (20, 56, 44), outer, border_radius=6)
+                pygame.draw.rect(self.screen, COLORS["exit"], outer, max(1, int(2 * u)), border_radius=6)
+                for step in range(4):
+                    inset_x = int((10 + step * 3) * u)
+                    step_y = int(outer.top + (6 + step * 6) * u)
+                    step_h = max(2, int(4 * u))
+                    step_w = max(4, s - inset_x * 2)
+                    step_col = (
+                        min(255, 42 + step * 35),
+                        min(255, 175 + step * 20),
+                        min(255, 108 + step * 24),
+                    )
+                    pygame.draw.rect(self.screen, step_col, (rect.left + inset_x, step_y, step_w, step_h), border_radius=2)
             elif symbol == "O":
                 pygame.draw.circle(self.screen, (52, 28, 78), (cx, cy), max(7, s // 3))
                 pygame.draw.circle(self.screen, COLORS["portal"], (cx, cy), max(7, s // 3), 3)
@@ -315,120 +313,151 @@ class PygameRenderer:
             self.screen.blit(self.fog_mask, rect.topleft)
 
     def _draw_player(self, rect: pygame.Rect, torch_active: bool = False, direction: Direction = (0, 0)) -> None:
-        """Малює аватар Тезея: шолом із золотим гребенем, плащ, очі по напрямку і факел."""
-        r = max(7, self.tile_size // 3)
+        """Малює аватар Тезея-спартанця: бронзовий коринфський шолом, червоний плащ, спис і факел."""
         cx, cy = rect.center
         dx, dy = direction
+        u = self.tile_size / 44.0
+
+        def pt(x: float, y: float) -> tuple[int, int]:
+            return (int(cx + x * u), int(cy + y * u))
 
         glow = self.torch_glow_big if torch_active else self.torch_glow
         glow_half = glow.get_width() // 2
         self.screen.blit(glow, (cx - glow_half, cy - glow_half))
 
-        cloak = pygame.Rect(cx - r - 1, cy + 1, (r + 1) * 2, r + 1)
-        pygame.draw.ellipse(self.screen, (26, 92, 168), cloak)
-        pygame.draw.ellipse(self.screen, COLORS["player"], cloak, 2)
+        # Червоний античний плащ позаду
+        cloak = [pt(-10, -2), pt(10, -2), pt(13, 14), pt(0, 17), pt(-13, 14)]
+        pygame.draw.polygon(self.screen, (148, 32, 44), cloak)
+        pygame.draw.polygon(self.screen, (205, 62, 74), cloak, max(1, int(1.5 * u)))
 
-        head_cy = cy - 1
-        pygame.draw.circle(self.screen, COLORS["player_armor"], (cx, head_cy), r - 1)
-        pygame.draw.circle(self.screen, COLORS["player_edge"], (cx, head_cy), r - 1, 2)
+        # Бронзовий нагрудник і наплічники
+        armor_rect = pygame.Rect(int(cx - 11 * u), int(cy + 1 * u), int(22 * u), int(12 * u))
+        pygame.draw.ellipse(self.screen, (186, 134, 52), armor_rect)
+        pygame.draw.ellipse(self.screen, (242, 196, 98), armor_rect, max(1, int(1.5 * u)))
 
-        look_x = max(-2, min(2, dx * 2))
-        look_y = max(-1, min(1, dy))
-        visor = pygame.Rect(cx - r + 4 + look_x // 2, head_cy - 2 + look_y, (r - 4) * 2, max(5, r // 2))
-        pygame.draw.rect(self.screen, (16, 22, 36), visor, border_radius=3)
-        eye_dx = max(3, (r - 2) // 3)
-        eye_c = (95, 240, 255)
-        pygame.draw.circle(self.screen, eye_c, (cx - eye_dx + look_x, visor.centery), max(2, r // 6))
-        pygame.draw.circle(self.screen, eye_c, (cx + eye_dx + look_x, visor.centery), max(2, r // 6))
+        # Античний спис у лівій руці
+        pygame.draw.line(self.screen, (130, 82, 42), pt(-13, 14), pt(-13, -7), max(2, int(2.2 * u)))
+        pygame.draw.polygon(self.screen, (215, 232, 248), [pt(-13, -15), pt(-16, -6), pt(-10, -6)])
 
-        crest_pts = [
-            (cx - r // 2, head_cy - r + 2),
-            (cx - 2, head_cy - r - 4),
-            (cx + r // 2 + 2, head_cy - r - 2),
-            (cx + r // 3, head_cy - r // 2),
-        ]
-        pygame.draw.polygon(self.screen, COLORS["player_crest"], crest_pts)
-        pygame.draw.polygon(self.screen, (255, 145, 45), crest_pts, 1)
+        # Високий червоний гребінь (плюмаж) шолома
+        crest = [pt(-3, -17), pt(2, -19), pt(6, -15), pt(4, -8), pt(-5, -9)]
+        pygame.draw.polygon(self.screen, (214, 48, 58), crest)
+        pygame.draw.polygon(self.screen, (255, 132, 118), crest, max(1, int(1.2 * u)))
 
-        tx, ty = cx + r + 1, cy + 2
-        pygame.draw.line(self.screen, COLORS["door_frame"], (tx, ty), (tx, ty + 6), 3)
-        flame_r = 5 if torch_active else 3
-        pygame.draw.circle(self.screen, COLORS["torch"], (tx, ty - 2), flame_r)
-        pygame.draw.circle(self.screen, COLORS["key_shine"], (tx, ty - 2), max(1, flame_r - 2))
+        # Бронзовий коринфський шолом із T-подібним візором
+        helm_r = max(4, int(9.5 * u))
+        hy = int(cy - 3 * u)
+        pygame.draw.circle(self.screen, (212, 158, 62), (cx, hy), helm_r)
+        pygame.draw.circle(self.screen, (255, 224, 135), (cx, hy), helm_r, max(1, int(1.5 * u)))
+
+        look_x = max(-1.5, min(1.5, dx * 1.2))
+        look_y = max(-0.8, min(0.8, dy * 0.7))
+        pygame.draw.rect(
+            self.screen,
+            (18, 16, 22),
+            pygame.Rect(int(cx - 6 * u), int(hy - 2 * u), int(12 * u), int(3.5 * u)),
+            border_radius=1,
+        )
+        pygame.draw.rect(
+            self.screen,
+            (18, 16, 22),
+            pygame.Rect(int(cx - 1.5 * u), int(hy - 2 * u), int(3 * u), int(8 * u)),
+        )
+        eye_r = max(1, int(1.4 * u))
+        pygame.draw.circle(self.screen, (125, 245, 255), (int(cx + (-3.2 + look_x) * u), int(hy + (-0.3 + look_y) * u)), eye_r)
+        pygame.draw.circle(self.screen, (125, 245, 255), (int(cx + (3.2 + look_x) * u), int(hy + (-0.3 + look_y) * u)), eye_r)
+
+        # Факел у правій руці (горить яскравіше під час активного предмета Факел)
+        pygame.draw.line(self.screen, (150, 92, 44), pt(12, 11), pt(12, 0), max(2, int(2.2 * u)))
+        flame_outer = max(3, int((5.4 if torch_active else 4.0) * u))
+        flame_inner = max(1, int((2.8 if torch_active else 2.0) * u))
+        pygame.draw.circle(self.screen, (255, 120, 30), pt(12, -3), flame_outer)
+        pygame.draw.circle(self.screen, COLORS["key_shine"], pt(12, -3), flame_inner)
 
     def _draw_enemy(self, enemy: Enemy, rect: pygame.Rect, frozen: bool = False) -> None:
-        """Малює ворога (Переслідувача або Мінотавра), з крижаним відтінком під заморозкою."""
+        """Малює ворога (тіньову примару Ереба або Мінотавра), з ефектами тарану, оглушення й заморозки."""
         cx, cy = rect.center
         r = max(6, self.tile_size // 3)
+        u = self.tile_size / 44.0
         edge_color = COLORS["enemy_frozen_edge"]
 
+        def pt(x: float, y: float) -> tuple[int, int]:
+            return (int(cx + x * u), int(cy + y * u))
+
         if enemy.symbol == "S":
-            hood = COLORS["enemy_frozen"] if frozen else (38, 42, 64)
-            hood_edge = edge_color if frozen else (165, 95, 245)
-            band = edge_color if frozen else (220, 62, 78)
-            eye_color = (240, 250, 255) if frozen else (255, 95, 130)
+            # Ереб: тіньова примара Лабіринту в рваній мантії з палаючими очима-щілинами
+            cloak_fill = COLORS["enemy_frozen"] if frozen else (26, 22, 46)
+            cloak_edge = edge_color if frozen else COLORS["erebus"]
+            eye_color = (240, 250, 255) if frozen else COLORS["erebus_eye"]
 
-            pygame.draw.circle(self.screen, hood, (cx, cy + 1), r)
-            pygame.draw.circle(self.screen, hood_edge, (cx, cy + 1), r, 2)
+            cloak = [
+                pt(0, -17),
+                pt(10, -5),
+                pt(13, 12),
+                pt(7, 8),
+                pt(3, 16),
+                pt(0, 10),
+                pt(-4, 16),
+                pt(-7, 8),
+                pt(-13, 12),
+                pt(-10, -5),
+            ]
+            pygame.draw.polygon(self.screen, cloak_fill, cloak)
+            pygame.draw.polygon(self.screen, cloak_edge, cloak, max(1, int(1.5 * u)))
 
-            band_y = cy - r // 3
-            pygame.draw.rect(
-                self.screen,
-                band,
-                (cx - r + 2, band_y - 2, r * 2 - 4, max(3, r // 4)),
-                border_radius=2,
-            )
-            pygame.draw.polygon(
-                self.screen,
-                band,
-                [
-                    (cx + r - 2, band_y - 1),
-                    (cx + r + max(4, r // 3), band_y - 4),
-                    (cx + r + max(3, r // 4), band_y + 3),
-                ],
-            )
-
-            slit = pygame.Rect(cx - r + 4, cy - 2, (r - 4) * 2, max(5, r // 2))
-            pygame.draw.rect(self.screen, (16, 18, 28), slit, border_radius=3)
-            eye_dx = max(3, r // 3)
-            eye_r = max(2, r // 6)
-            pygame.draw.circle(self.screen, eye_color, (cx - eye_dx, slit.centery), eye_r)
-            pygame.draw.circle(self.screen, eye_color, (cx + eye_dx, slit.centery), eye_r)
+            face = [pt(-5, -8), pt(5, -8), pt(4, 1), pt(0, 4), pt(-4, 1)]
+            pygame.draw.polygon(self.screen, (10, 10, 18), face)
+            pygame.draw.line(self.screen, eye_color, pt(-4, -4), pt(-1.5, -2.5), max(2, int(2 * u)))
+            pygame.draw.line(self.screen, eye_color, pt(4, -4), pt(1.5, -2.5), max(2, int(2 * u)))
         else:
-            body = COLORS["enemy_frozen"] if frozen else COLORS["minotaur"]
-            horn = edge_color if frozen else COLORS["minotaur_horn"]
-            pygame.draw.polygon(
-                self.screen,
-                horn,
-                [
-                    (cx - r // 2, cy - r // 2),
-                    (cx - r - 2, cy - r - 2),
-                    (cx - r + 2, cy - r // 5),
-                ],
-            )
-            pygame.draw.polygon(
-                self.screen,
-                horn,
-                [
-                    (cx + r // 2, cy - r // 2),
-                    (cx + r + 2, cy - r - 2),
-                    (cx + r - 2, cy - r // 5),
-                ],
-            )
-            pygame.draw.circle(self.screen, body, (cx, cy + 1), r)
-            pygame.draw.circle(self.screen, edge_color if frozen else (255, 168, 140), (cx, cy + 1), r, 2)
-            eye_dx = max(3, r // 3)
+            # Мінотавр: масивні хутряні плечі, вигнуті роги, насуплена морда й золоте кільце
             charging = getattr(enemy, "charge_dir", None) is not None and not frozen
-            eye_color = (255, 80, 60) if charging else (255, 245, 225)
-            pygame.draw.circle(self.screen, eye_color, (cx - eye_dx, cy - 1), max(2, r // 5))
-            pygame.draw.circle(self.screen, eye_color, (cx + eye_dx, cy - 1), max(2, r // 5))
-            ring_color = edge_color if frozen else COLORS["key"]
-            pygame.draw.circle(self.screen, ring_color, (cx, cy + r // 2), max(2, r // 4), 2)
+            stunned = getattr(enemy, "stun_ticks", 0) > 0 and not frozen
 
-            if getattr(enemy, "stun_ticks", 0) > 0 and not frozen:
-                spark_y = cy - r - 2
-                for dx_off, dy_off in ((-6, 1), (0, -2), (6, 1)):
-                    pygame.draw.circle(self.screen, COLORS["key"], (cx + dx_off, spark_y + dy_off), 2)
+            shoulder_fill = (76, 150, 196) if frozen else (96, 34, 28)
+            shoulder_edge = edge_color if frozen else ((255, 118, 62) if charging else (158, 56, 44))
+            shoulders = pygame.Rect(int(cx - 15 * u), int(cy - 1 * u), int(30 * u), int(15 * u))
+            pygame.draw.ellipse(self.screen, shoulder_fill, shoulders)
+            pygame.draw.ellipse(self.screen, shoulder_edge, shoulders, max(1, int(1.4 * u)))
+
+            horn_color = edge_color if frozen else COLORS["minotaur_horn"]
+            left_horn = [pt(-6, -6), pt(-14, -10), pt(-17, -17), pt(-11, -13), pt(-4, -10)]
+            right_horn = [pt(6, -6), pt(14, -10), pt(17, -17), pt(11, -13), pt(4, -10)]
+            pygame.draw.polygon(self.screen, horn_color, left_horn)
+            pygame.draw.polygon(self.screen, horn_color, right_horn)
+
+            head_fill = COLORS["enemy_frozen"] if frozen else ((218, 52, 40) if charging else (176, 46, 38))
+            head_edge = edge_color if frozen else ((255, 178, 72) if charging else (235, 112, 86))
+            head = [pt(-8, -10), pt(8, -10), pt(10, 0), pt(6, 11), pt(-6, 11), pt(-10, 0)]
+            pygame.draw.polygon(self.screen, head_fill, head)
+            pygame.draw.polygon(self.screen, head_edge, head, max(1, int(1.6 * u)))
+
+            brow_color = edge_color if frozen else ((255, 240, 140) if charging else (255, 210, 115))
+            pygame.draw.line(self.screen, brow_color, pt(-6, -5), pt(-2, -3), max(2, int(2 * u)))
+            pygame.draw.line(self.screen, brow_color, pt(6, -5), pt(2, -3), max(2, int(2 * u)))
+
+            if frozen:
+                eye_color = (240, 250, 255)
+            elif charging:
+                eye_color = (255, 58, 38)
+            elif stunned:
+                eye_color = (255, 224, 120)
+            else:
+                eye_color = (255, 245, 225)
+            eye_r = max(1, int((2.2 if charging else 1.8) * u))
+            pygame.draw.circle(self.screen, eye_color, pt(-4, -2), eye_r)
+            pygame.draw.circle(self.screen, eye_color, pt(4, -2), eye_r)
+
+            snout_fill = (68, 136, 182) if frozen else (118, 28, 24)
+            pygame.draw.ellipse(self.screen, snout_fill, pygame.Rect(int(cx - 5 * u), int(cy + 2 * u), int(10 * u), int(7 * u)))
+            ring_color = edge_color if frozen else COLORS["key"]
+            pygame.draw.circle(self.screen, ring_color, pt(0, 8), max(2, int(3.5 * u)), max(1, int(1.8 * u)))
+
+            if stunned:
+                # 3 жовті іскри/зірочки оглушення над головою Мінотавра
+                spark_y = int(cy - 15 * u)
+                for dx_off, dy_off in ((-7, 1), (0, -2), (7, 1)):
+                    pygame.draw.circle(self.screen, COLORS["key"], (int(cx + dx_off * u), int(spark_y + dy_off * u)), max(2, int(2.2 * u)))
 
         if frozen:
             fr = r + 3
