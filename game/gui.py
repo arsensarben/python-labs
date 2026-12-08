@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
-from .config import COMPLETED_STATUS, MAX_INVENTORY, Direction, Position
+from .config import COMPLETED_STATUS, ENDLESS_KEY_SUFFIX, MAX_INVENTORY, Direction, Position
 
 if TYPE_CHECKING:
     from .enemies import Enemy
@@ -107,7 +107,7 @@ KEY_TO_ACTION: dict[int, str] = {
 class MenuSelection:
     """Результат вибору користувача в головному меню Pygame."""
 
-    action: str  # "continue", "new_campaign", "dungeon", "boss", "quit"
+    action: str  # "continue", "new_campaign", "endless", "boss", "quit"
     player_name: str
 
 
@@ -128,11 +128,16 @@ class _Particle:
 
 def _pick_default_name(progress: Mapping[str, Any], preferred: str | None = None) -> str:
     """Підбирає зручне стартове ім'я героя, яке ще не заблоковане статусом DONE."""
-    if preferred and progress.get(preferred) != COMPLETED_STATUS:
+    if preferred and not preferred.endswith(ENDLESS_KEY_SUFFIX) and progress.get(preferred) != COMPLETED_STATUS:
         return preferred
     for name, status in progress.items():
-        if isinstance(status, tuple) and status[0] > 0:
+        if not name.endswith(ENDLESS_KEY_SUFFIX) and isinstance(status, tuple) and status[0] > 0:
             return name
+    for name, status in progress.items():
+        if name.endswith(ENDLESS_KEY_SUFFIX) and isinstance(status, tuple) and status[0] > 0:
+            base = name[: -len(ENDLESS_KEY_SUFFIX)]
+            if base and progress.get(base) != COMPLETED_STATUS:
+                return base
     for candidate in ("Тезей", "Герой", "Спартанець"):
         if progress.get(candidate) != COMPLETED_STATUS:
             return candidate
@@ -964,8 +969,11 @@ class PygameRenderer:
             effects.append(f"Лід:{game.freeze_ticks}")
         fx_str = f" | {' '.join(effects)}" if effects else ""
 
+        level_tag = (
+            f"Поверх:{game.level_index + 1} (∞)" if game.endless else f"Рів:{game.level_index + 1}/{game.total_levels}"
+        )
         top_text = (
-            f"{player.name} | Рів:{game.level_index + 1}/{game.total_levels} ({game.maze.width}x{game.maze.height})"
+            f"{player.name} | {level_tag} ({game.maze.width}x{game.maze.height})"
             f" | Кроки:{player.steps} | Відкр:{explored_pct}% | Бали:{player.score}"
             f" | Ключ:{key_state} | Вороги:{alive_enemies} | {bag_info}{fx_str}"
         )
@@ -1069,27 +1077,56 @@ class PygameRenderer:
         saved_tuple: tuple[Any, ...] | None = (
             status if isinstance(status, tuple) and len(status) >= 3 and status[0] > 0 else None
         )
+        endless_raw = progress.get(f"{name}{ENDLESS_KEY_SUFFIX}")
+        endless_tuple: tuple[Any, ...] | None = (
+            endless_raw if isinstance(endless_raw, tuple) and len(endless_raw) >= 3 and endless_raw[0] > 0 else None
+        )
 
-        if is_reserved:
-            status_text = "Нік уже пройшов кампанію (зарезервовано) — обери інше ім'я"
+        if is_reserved and endless_tuple is not None:
+            status_text = (
+                f"Сюжет пройдено  •  Забіг (∞): поверх {int(endless_tuple[0]) + 1} ({endless_tuple[1]} балів)"
+            )
+            status_color = COLORS["exit_glow"]
+        elif is_reserved:
+            status_text = "Сюжет пройдено (для нової кампанії інший нік; Нескінченний доступний)"
             status_color = COLORS["trap_shine"]
+        elif saved_tuple is not None and endless_tuple is not None:
+            status_text = (
+                f"Сюжет: рівень {int(saved_tuple[0]) + 1} ({saved_tuple[1]} б.)  •  "
+                f"Забіг (∞): поверх {int(endless_tuple[0]) + 1} ({endless_tuple[1]} б.)"
+            )
+            status_color = COLORS["exit_glow"]
         elif saved_tuple is not None:
             saved_level = int(saved_tuple[0]) + 1
             status_text = (
-                f"Збережено прогрес: рівень {saved_level}  •  {saved_tuple[1]} балів"
+                f"Збережено сюжет: рівень {saved_level}  •  {saved_tuple[1]} балів"
                 f"  •  {saved_tuple[2]} кроків  (нова гра — інший нік)"
             )
             status_color = COLORS["exit_glow"]
+        elif endless_tuple is not None:
+            endless_floor = int(endless_tuple[0]) + 1
+            status_text = (
+                f"Збережено забіг (∞): поверх {endless_floor}  •  {endless_tuple[1]} балів"
+                f"  •  {endless_tuple[2]} кроків"
+            )
+            status_color = COLORS["exit_glow"]
         else:
-            status_text = "Нова кампанія: 10 рівнів (сюжет + лабіринти + підземелля BSP)"
+            status_text = "Кампанія: 10 рівнів  •  Нескінченний (∞): випадковий лабіринт або підземелля"
             status_color = COLORS["muted"]
 
         items: list[tuple[str, str, bool, bool]] = []  # (action, label, is_primary, is_disabled)
         if saved_tuple is not None:
-            items.append(("continue", f"Продовжити (Рівень {int(saved_tuple[0]) + 1})", True, False))
+            items.append(("continue", f"Продовжити сюжет (Рівень {int(saved_tuple[0]) + 1})", True, False))
+        elif is_reserved:
+            items.append(("new_campaign", "Сюжет пройдено (обери інший нік)", True, True))
         else:
-            items.append(("new_campaign", "Почати кампанію (10 рівнів)", True, is_reserved))
-        items.append(("dungeon", "Підземелля (BSP)", False, False))
+            items.append(("new_campaign", "Почати кампанію (10 рівнів)", True, False))
+
+        if endless_tuple is not None:
+            items.append(("endless", f"Продовжити забіг (Поверх {int(endless_tuple[0]) + 1})", False, False))
+        else:
+            items.append(("endless", "Нескінченний режим (∞)", False, False))
+
         items.append(("boss", "Фінальний бос (Рівень 10)", False, False))
         items.append(("records", "Рекорди", False, False))
         items.append(("quit", "Вихід", False, False))
@@ -1430,8 +1467,11 @@ class PygameRenderer:
         title = self.font_big.render("ПАУЗА", True, COLORS["gold_bright"])
         self.screen.blit(title, (box.centerx - title.get_width() // 2, box.top + 14))
 
+        level_sub = (
+            f"Поверх {game.level_index + 1} (∞)" if game.endless else f"Рівень {game.level_index + 1}/{game.total_levels}"
+        )
         sub = self.font_small.render(
-            f"Рівень {game.level_index + 1}/{game.total_levels}  •  Бали: {game.player.score}  •  Кроки: {game.player.steps}",
+            f"{level_sub}  •  Бали: {game.player.score}  •  Кроки: {game.player.steps}",
             True,
             COLORS["muted"],
         )

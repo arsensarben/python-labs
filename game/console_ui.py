@@ -11,6 +11,7 @@ from typing import Any
 from .config import (
     COMPLETED_STATUS,
     DIRECTIONS,
+    ENDLESS_KEY_SUFFIX,
     MAX_INVENTORY,
     PROGRESS_FILE,
     RESULTS_FILE,
@@ -21,7 +22,7 @@ from .config import (
 from .engine import Game, Player
 from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
 from .maze import Maze
-from .storage import load_progress, load_records, make_progress_saver, save_progress, save_result
+from .storage import delete_progress, load_progress, load_records, make_progress_saver, save_progress, save_result
 
 # ===================== Консольний вивід =====================
 
@@ -49,9 +50,10 @@ class ConsoleRenderer:
             effects.append(f"Лід:{game.freeze_ticks}")
 
         enemies_by_pos = {enemy.pos: enemy for enemy in game.maze.enemies if enemy.alive}
-        labels = ("Рівень", "Кроків", "Відкрито", "Бали", "Вороги", "Рюкзак", "Хід")
+        level_label = f"{game.level_index + 1} (∞)" if game.endless else f"{game.level_index + 1}/{game.total_levels}"
+        labels = ("Поверх" if game.endless else "Рівень", "Кроків", "Відкрито", "Бали", "Вороги", "Рюкзак", "Хід")
         values: tuple[Any, ...] = (
-            f"{game.level_index + 1}/{game.total_levels}",
+            level_label,
             player.steps,
             f"{explored_pct}%",
             player.score,
@@ -190,6 +192,8 @@ def parse_cli_args(argv: Sequence[str]) -> tuple[str | None, bool, int | None, s
             level_style = "dungeon"
         elif arg == "--maze":
             level_style = "maze"
+        elif arg == "--endless":
+            level_style = "endless"
         elif arg == "--seed" and i + 1 < len(argv):
             try:
                 seed = int(argv[i + 1])
@@ -306,7 +310,7 @@ def _run_game_session(
             score=game.player.score,
             level=game.level_index + 1,
         )
-        if track_campaign and game.outcome == "win" and not game.custom_file:
+        if track_campaign and game.outcome == "win" and not game.custom_file and not game.endless:
             save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)
             game.delete_save(SAVE_FILE)
 
@@ -316,8 +320,14 @@ def _run_game_session(
             if end_action == "restart":
                 game.restart_level()
                 continue
+            if game.endless and game.outcome == "lose":
+                delete_progress(PROGRESS_FILE, game.save_key)
+                game.delete_save(SAVE_FILE)
             return str(end_action), gui_ui
 
+        if game.endless and game.outcome == "lose":
+            delete_progress(PROGRESS_FILE, game.save_key)
+            game.delete_save(SAVE_FILE)
         ui.draw(game)
         ui.show_end(game.outcome, game.lose_reason)
         ui.show_top(records)
@@ -336,16 +346,26 @@ def _build_game_from_menu(
     player = Player(name)
     if action == "boss":
         return Game(player, custom_file=STORY_LEVELS[TOTAL_LEVELS - 1]), False
-    if action == "dungeon":
+    if action == "endless":
+        endless_key = f"{name}{ENDLESS_KEY_SUFFIX}"
+        endless_level = 0
+        saved_endless = progress.get(endless_key)
+        if isinstance(saved_endless, tuple) and saved_endless[0] > 0:
+            endless_level = saved_endless[0]
+            player.score = saved_endless[1]
+            player.steps = saved_endless[2]
+            for item in saved_endless[3]:
+                player.collect(item)
         return (
             Game(
                 player,
-                level_index=5,
+                level_index=endless_level,
                 total_levels=TOTAL_LEVELS,
                 seed=seed,
-                level_style="dungeon",
+                level_style="endless",
+                endless=True,
             ),
-            False,
+            True,
         )
 
     level_index = 0
@@ -436,7 +456,16 @@ def main(start_gui: bool = False) -> None:
                 return
 
         progress = load_progress(PROGRESS_FILE)
-        reserved = set() if custom_file else {p for p, status in progress.items() if status == COMPLETED_STATUS}
+        is_endless = custom_file is None and level_style == "endless"
+        reserved = (
+            set()
+            if (custom_file or is_endless)
+            else {
+                p
+                for p, status in progress.items()
+                if status == COMPLETED_STATUS and not p.endswith(ENDLESS_KEY_SUFFIX)
+            }
+        )
         name = ui.ask_name(reserved)
         last_name = name
 
@@ -444,9 +473,10 @@ def main(start_gui: bool = False) -> None:
         level_index = 0
         player = Player(name)
         if not custom_file:
-            saved_status = progress.get(name)
+            prog_key = f"{name}{ENDLESS_KEY_SUFFIX}" if is_endless else name
+            saved_status = progress.get(prog_key)
             if isinstance(saved_status, tuple) and saved_status[0] > 0:
-                saved_level = min(saved_status[0], total_levels - 1)
+                saved_level = saved_status[0] if is_endless else min(saved_status[0], total_levels - 1)
                 if ui.ask_continue_or_restart(saved_level + 1, saved_status[1], saved_status[2]):
                     level_index = saved_level
                     player.score = saved_status[1]
@@ -454,8 +484,8 @@ def main(start_gui: bool = False) -> None:
                     for item in saved_status[3]:
                         player.collect(item)
                 else:
-                    save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
-                    Game.delete_save_for(SAVE_FILE, name)
+                    save_progress(PROGRESS_FILE, prog_key, 0, 0, 0, ())
+                    Game.delete_save_for(SAVE_FILE, prog_key)
 
         game = Game(
             player,
@@ -464,6 +494,7 @@ def main(start_gui: bool = False) -> None:
             total_levels=total_levels,
             seed=seed,
             level_style=level_style,
+            endless=is_endless,
         )
         session_end, gui_ui = _run_game_session(
             game,

@@ -31,6 +31,7 @@ RESULTS_FILE: Path = Path("results.txt")
 PROGRESS_FILE: Path = Path("progress.txt")
 SAVE_FILE: Path = Path("savegame.pkl")
 COMPLETED_STATUS: str = "DONE"
+ENDLESS_KEY_SUFFIX: str = "::endless"
 
 # Клавіша -> напрямок (dx, dy)
 DIRECTIONS: dict[str, Direction] = {

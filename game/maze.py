@@ -101,21 +101,32 @@ class Maze:
 
     @classmethod
     def generate(cls, level_num: int, seed: int | None = None, style: str | None = None) -> Maze:
-        """Генерує великий прохідний рівень під номером level_num (1..10).
+        """Генерує великий прохідний рівень під номером level_num (1..10) або для нескінченного режиму.
 
         Рівні 2..5 за замовчуванням — коридорні лабіринти (Growing Tree),
         рівні 6..9 — кімнатні підземелля (BSP + остовне дерево Пріма).
-        Параметр style ('maze' або 'dungeon') дозволяє явно обрати генератор.
+        Параметр style ('maze', 'dungeon' або 'endless') дозволяє явно обрати генератор:
+        у режимі 'endless' на кожному поверсі 50/50 обирається лабіринт або підземелля
+        й повністю випадковий масштаб карти (еквівалент 2..10 рівнів).
         """
-        width = 21 + round((level_num - 1) * 7 / 9) * 2  # від 21 до 35 (непарне для DFS)
-        height = 13 + round((level_num - 1) * 4 / 9) * 2  # від 13 до 21
-        traps = 2 + level_num
-        enemy_symbols = cls.enemy_plan_for_level(level_num)
-        chosen_style = style or ("dungeon" if level_num >= 6 else "maze")
-        if chosen_style == "dungeon":
-            field = generate_dungeon_field(width, height, traps, enemy_symbols=enemy_symbols, seed=seed)
+        if style == "endless":
+            rng = random.Random(seed)
+            chosen_style = rng.choice(("maze", "dungeon"))
+            tier = rng.randint(2, 10)
+            child_seed = None if seed is None else rng.randint(0, 2**31 - 1)
         else:
-            field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols, seed=seed)
+            chosen_style = style or ("dungeon" if level_num >= 6 else "maze")
+            tier = max(1, min(level_num, 10))
+            child_seed = seed
+
+        width = 21 + round((tier - 1) * 7 / 9) * 2  # від 21 до 35 (непарне для DFS)
+        height = 13 + round((tier - 1) * 4 / 9) * 2  # від 13 до 21
+        traps = 2 + tier
+        enemy_symbols = cls.enemy_plan_for_level(tier)
+        if chosen_style == "dungeon":
+            field = generate_dungeon_field(width, height, traps, enemy_symbols=enemy_symbols, seed=child_seed)
+        else:
+            field = generate_level_field(width, height, traps, enemy_symbols=enemy_symbols, seed=child_seed)
         return build_maze_from_field(field, f"generated-{chosen_style}-{level_num}")
 
     def get_tile(self, pos: Position) -> Tile:

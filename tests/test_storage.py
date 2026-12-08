@@ -71,11 +71,12 @@ def test_progress_save_load_and_closure_factory(make_game: Callable[..., Game], 
         (["--seed", "invalid"], (None, False, None, None)),
         (["--dungeon", "--seed", "7", "--gui"], (None, True, 7, "dungeon")),
         (["--maze"], (None, False, None, "maze")),
+        (["--endless", "--seed", "5", "--gui"], (None, True, 5, "endless")),
     ],
 )
 def test_parse_cli_args(
     argv: list[str],
     expected: tuple[str | None, bool, int | None, str | None],
 ) -> None:
-    """Перевіряє розбір CLI-аргументів запуску гри (файл, --gui, --seed, --dungeon/--maze)."""
+    """Перевіряє розбір CLI-аргументів запуску гри (файл, --gui, --seed, --dungeon/--maze/--endless)."""
     assert parse_cli_args(argv) == expected

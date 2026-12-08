@@ -13,6 +13,7 @@ from typing import Any, Concatenate, ParamSpec, TypeVar
 from .config import (
     AEGIS_STUN_TURNS,
     DIRECTIONS,
+    ENDLESS_KEY_SUFFIX,
     ENEMY_KILL_BONUS,
     ENEMY_REST_INTERVAL,
     FREEZE_DURATION,
@@ -182,13 +183,15 @@ class Game:
         total_levels: int = TOTAL_LEVELS,
         seed: int | None = None,
         level_style: str | None = None,
+        endless: bool = False,
     ) -> None:
         self.player: Player = player
         self.custom_file: str | None = str(custom_file) if custom_file is not None else None
+        self.endless: bool = endless and self.custom_file is None
         self.total_levels: int = 1 if self.custom_file else total_levels
         self.level_index: int = level_index
         self.seed: int | None = seed
-        self.level_style: str | None = level_style
+        self.level_style: str | None = "endless" if self.endless else level_style
         self.outcome: str | None = None  # None, "win" або "lose"
         self.lose_reason: str | None = None
         self.freeze_ticks: int = 0
@@ -201,9 +204,17 @@ class Game:
             self.player.items,
         )
 
+    @property
+    def save_key(self) -> str:
+        """Унікальний ключ збереження: сюжет і нескінченний режим зберігаються окремо."""
+        return f"{self.player.name}{ENDLESS_KEY_SUFFIX}" if self.endless else self.player.name
+
     def _create_level_maze(self) -> Maze:
         if self.custom_file:
             return Maze.from_file(self.custom_file)
+        if self.endless:
+            level_seed = None if self.seed is None else self.seed + self.level_index
+            return Maze.generate(self.level_index + 1, seed=level_seed, style="endless")
         if self.level_style is None and self.level_index in STORY_LEVELS:
             # 1-й (навчальний) та 10-й (фінальний) рівні беруться з папки levels/
             return Maze.from_file(STORY_LEVELS[self.level_index])
@@ -513,6 +524,10 @@ class Game:
 
     def complete_level(self) -> str | None:
         """Гравець дійшов до виходу: наступний рівень або перемога."""
+        if self.endless:
+            self.level_index += 1
+            self._load_level()
+            return f"Поверх пройдено! Далі — поверх {self.level_index + 1} (∞)."
         if self.level_index + 1 < self.total_levels:
             self.level_index += 1
             self._load_level()
@@ -554,7 +569,7 @@ class Game:
         """Зберігає стан поточного гравця у двійковий файл (pickle)."""
         file_path = Path(path)
         saves = self._load_all_saves(file_path)
-        saves[self.player.name] = {
+        saves[self.save_key] = {
             "player": self.player,
             "maze": self.maze,
             "level_index": self.level_index,
@@ -562,6 +577,7 @@ class Game:
             "total_levels": self.total_levels,
             "freeze_ticks": self.freeze_ticks,
             "level_style": self.level_style,
+            "endless": self.endless,
             "level_snapshot": self._level_snapshot,
         }
         with file_path.open("wb") as f:
@@ -575,7 +591,7 @@ class Game:
         except SaveLoadError:
             return f"Збереження для '{self.player.name}' не знайдено або пошкоджене."
 
-        state = saves.get(self.player.name)
+        state = saves.get(self.save_key)
         if not state:
             return f"Збереження для '{self.player.name}' не знайдено або пошкоджене."
 
@@ -586,8 +602,8 @@ class Game:
         saved_custom = state.get("custom_file")
         norm_saved = os.path.normpath(str(saved_custom)) if saved_custom else None
         norm_current = os.path.normpath(self.custom_file) if self.custom_file else None
-        if norm_saved != norm_current:
-            return "Збереження належить іншій карті або сюжетній грі."
+        if norm_saved != norm_current or bool(state.get("endless", False)) != self.endless:
+            return "Збереження належить іншій карті або іншому режиму гри."
 
         if not hasattr(maze, "enemies"):
             maze.enemies = []
@@ -659,7 +675,7 @@ class Game:
 
     def delete_save(self, path: str | Path) -> None:
         """Видаляє збереження поточного гравця після завершення гри."""
-        self.delete_save_for(path, self.player.name)
+        self.delete_save_for(path, self.save_key)
 
     def __repr__(self) -> str:
         return f"Game(level={self.level_index + 1}/{self.total_levels}, outcome={self.outcome!r})"

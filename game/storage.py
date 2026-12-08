@@ -95,6 +95,25 @@ def save_progress(
             f.write(f"{player}={text}\n")
 
 
+def delete_progress(path: str | Path, name: str) -> None:
+    """Видаляє запис прогресу для заданого ключа (наприклад, завершеного нескінченного забігу)."""
+    file_path = Path(path)
+    if not file_path.exists():
+        return
+    progress = load_progress(file_path)
+    if name not in progress:
+        return
+    del progress[name]
+    with file_path.open("w", encoding="utf-8") as f:
+        for player, value in progress.items():
+            if isinstance(value, str):
+                text = value
+            else:
+                lvl, sc, st, it = value
+                text = f"{lvl},{sc},{st},{'|'.join(it)}"
+            f.write(f"{player}={text}\n")
+
+
 def make_progress_saver(path: str | Path) -> Callable[[Game], None]:
     """Фабрика-замикання: створює колбек збереження прогресу в конкретний файл."""
     target = Path(path)
@@ -102,7 +121,7 @@ def make_progress_saver(path: str | Path) -> Callable[[Game], None]:
     def save_on_level_change(game: Game) -> None:
         save_progress(
             target,
-            game.player.name,
+            game.save_key,
             game.level_index,
             game.player.score,
             game.player.steps,

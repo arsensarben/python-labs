@@ -7,6 +7,7 @@ from .config import (
     BANNER_FILE,
     COMPLETED_STATUS,
     DIRECTIONS,
+    ENDLESS_KEY_SUFFIX,
     ENEMY_KILL_BONUS,
     ENEMY_MIN_SPAWN_DIST,
     ENEMY_REST_INTERVAL,
@@ -38,7 +39,7 @@ from .maze import (
     load_maze,
     validate_layout,
 )
-from .storage import load_progress, load_records, make_progress_saver, save_progress, save_result
+from .storage import delete_progress, load_progress, load_records, make_progress_saver, save_progress, save_result
 from .tiles import (
     TILE_TYPES,
     AegisShield,
@@ -68,6 +69,7 @@ __all__ = [
     "DIRECTIONS",
     "Direction",
     "Door",
+    "ENDLESS_KEY_SUFFIX",
     "ENEMY_CLASSES",
     "ENEMY_KILL_BONUS",
     "ENEMY_MIN_SPAWN_DIST",
@@ -109,6 +111,7 @@ __all__ = [
     "VISION_RADIUS",
     "Wall",
     "build_maze_from_field",
+    "delete_progress",
     "find_cells",
     "generate_dungeon_field",
     "generate_dungeon_layout",

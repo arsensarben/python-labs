@@ -9,6 +9,7 @@ import pytest
 
 from game import (
     DIRECTIONS,
+    ENDLESS_KEY_SUFFIX,
     FREEZE_DURATION,
     MAX_INVENTORY,
     STORY_LEVELS,
@@ -22,6 +23,9 @@ from game import (
     Player,
     SaveLoadError,
     Trap,
+    delete_progress,
+    load_progress,
+    make_progress_saver,
 )
 
 
@@ -282,3 +286,55 @@ def test_aegis_procedural_spawn_rate_and_absent_from_story_levels() -> None:
     dungeon_hits = sum(1 for s in range(1, 61) if Maze.generate(7, seed=s, style="dungeon").find(AegisShield))
     assert 8 <= maze_hits <= 36
     assert 8 <= dungeon_hits <= 36
+
+
+def test_endless_mode_random_scale_and_infinite_progression() -> None:
+    """У нескінченному режимі поверхи не завершуються на 10-му й мають випадковий масштаб і тип карти."""
+    game = Game(Player("Тезей"), level_index=9, seed=100, endless=True)
+    msg = game.complete_level()
+    assert game.is_over is False
+    assert game.outcome is None
+    assert game.level_index == 10
+    assert msg is not None and "11" in msg
+
+    # Навіть на 1-му поверсі випадають різні розміри карт (від малих до великих)
+    sizes = {(Maze.generate(1, seed=s, style="endless").width, Maze.generate(1, seed=s, style="endless").height) for s in range(1, 25)}
+    assert len(sizes) >= 4
+
+
+def test_endless_saves_and_progress_isolated_from_campaign(tmp_path: Path) -> None:
+    """Збереження та прогрес сюжету і нескінченного режиму для одного ніку повністю ізольовані."""
+    save_file = tmp_path / "savegame.pkl"
+    progress_file = tmp_path / "progress.txt"
+
+    campaign = Game(Player("Арсен"), level_index=2, seed=10, endless=False)
+    campaign.player.score = 150
+    endless = Game(Player("Арсен"), level_index=14, seed=20, endless=True)
+    endless.player.score = 990
+
+    assert campaign.save_key == "Арсен"
+    assert endless.save_key == f"Арсен{ENDLESS_KEY_SUFFIX}"
+
+    assert campaign.save(save_file) == "Гру збережено."
+    assert endless.save(save_file) == "Гру збережено."
+
+    campaign.player.score = 0
+    endless.player.score = 0
+    assert campaign.load(save_file) == "Гру завантажено."
+    assert endless.load(save_file) == "Гру завантажено."
+    assert campaign.player.score == 150
+    assert campaign.level_index == 2
+    assert endless.player.score == 990
+    assert endless.level_index == 14
+
+    saver = make_progress_saver(progress_file)
+    saver(campaign)
+    saver(endless)
+    loaded = load_progress(progress_file)
+    assert loaded["Арсен"][0] == 2  # type: ignore[index]
+    assert loaded[endless.save_key][0] == 14  # type: ignore[index]
+
+    delete_progress(progress_file, endless.save_key)
+    after_del = load_progress(progress_file)
+    assert "Арсен" in after_del
+    assert endless.save_key not in after_del
