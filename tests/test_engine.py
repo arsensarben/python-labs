@@ -11,10 +11,14 @@ from game import (
     DIRECTIONS,
     FREEZE_DURATION,
     MAX_INVENTORY,
+    STORY_LEVELS,
     TORCH_DURATION,
     TORCH_VISION_RADIUS,
     VISION_RADIUS,
+    AegisShield,
+    Floor,
     Game,
+    Maze,
     Player,
     SaveLoadError,
     Trap,
@@ -207,3 +211,74 @@ def test_save_load_corrupted_and_export(make_game: Callable[..., Game], tmp_path
     exported_files = list((tmp_path / "exported").glob("gen_lvl*.txt"))
     assert len(exported_files) == 1
     assert exported_files[0].name in exported_msg
+
+
+def test_aegis_shield_pickup_and_backpack_limit_four(make_game: Callable[..., Game]) -> None:
+    """Рюкзак вміщує 4 предмети; підбір щита Егіда (A) дає +10 балів і кладе 'егіда' в рюкзак."""
+    assert MAX_INVENTORY == 4
+    game = make_game(
+        [
+            "########",
+            "#@AT*.E#",
+            "########",
+        ]
+    )
+    msgs = game.move(DIRECTIONS["D"])  # A
+    assert any("Егіда" in m for m in msgs)
+    assert game.player.has("егіда") is True
+    assert game.player.score == 10
+    assert isinstance(game.maze[2, 1], Floor)
+
+    # Заповнюємо решту 3 слоти до 4/4
+    assert game.player.collect("факел") is True
+    assert game.player.collect("факел") is True
+    assert game.player.collect("заморозка") is True
+    assert len(game.player.items) == 4
+    # П'ятий предмет не вміщується і лишається на підлозі
+    full_msgs = game.move(DIRECTIONS["D"])  # T
+    assert any("4/4" in m for m in full_msgs)
+    assert len(game.player.items) == 4
+
+
+def test_restart_level_restores_same_map_and_snapshot_without_farming(make_game: Callable[..., Game]) -> None:
+    """Рестарт рівня повертає гравця на старт із тією самою картою та знімком балів/рюкзака."""
+    game = make_game(
+        [
+            "########",
+            "#@KA.XE#",
+            "#.....E#",
+            "########",
+        ]
+    )
+    # Збираємо ключ (+10), Егіду (+10), потім гинемо на пастці
+    game.move(DIRECTIONS["D"])  # K
+    game.move(DIRECTIONS["D"])  # A
+    game.move(DIRECTIONS["D"])  # .
+    game.move(DIRECTIONS["D"])  # X -> lose
+    assert game.is_over is True
+    assert game.player.score == 20
+
+    msg = game.restart_level()
+    assert "перезапущено" in msg
+    assert game.is_over is False
+    assert game.outcome is None
+    assert game.player.pos == (1, 1)
+    assert game.player.score == 0
+    assert game.player.steps == 0
+    assert game.player.has("ключ") is False
+    assert game.player.items == ()
+    # Ключ і щит Егіда знову на своїх клітинках
+    assert game.keys_left() == 1
+    assert isinstance(game.maze[3, 1], AegisShield)
+
+
+def test_aegis_procedural_spawn_rate_and_absent_from_story_levels() -> None:
+    """Сюжетні .txt рівні без Егіди, а на процедурних рівнях (лабіринти й BSP) вона з'являється рідко (~35%)."""
+    for path in STORY_LEVELS.values():
+        story_maze = Maze.from_file(path)
+        assert story_maze.find(AegisShield) == []
+
+    maze_hits = sum(1 for s in range(1, 61) if Maze.generate(3, seed=s, style="maze").find(AegisShield))
+    dungeon_hits = sum(1 for s in range(1, 61) if Maze.generate(7, seed=s, style="dungeon").find(AegisShield))
+    assert 8 <= maze_hits <= 36
+    assert 8 <= dungeon_hits <= 36

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import os
 import pickle
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Any, Concatenate, ParamSpec, TypeVar
 
 from .config import (
+    AEGIS_STUN_TURNS,
+    DIRECTIONS,
     ENEMY_KILL_BONUS,
     ENEMY_REST_INTERVAL,
     FREEZE_DURATION,
@@ -27,7 +29,7 @@ from .config import (
 )
 from .enemies import Enemy, Minotaur
 from .exceptions import SaveLoadError
-from .maze import Maze
+from .maze import Maze, build_maze_from_field
 from .tiles import Floor, Key
 
 P = ParamSpec("P")
@@ -140,6 +142,10 @@ class Player:
     def count_item(self, item: str) -> int:
         return self.__inventory.count(item)
 
+    def restore_items(self, items: Sequence[str]) -> None:
+        """Відновлює вміст рюкзака (використовується при рестарті поточного рівня)."""
+        self.__inventory = list(items)[:MAX_INVENTORY]
+
     def tick_effects(self) -> None:
         if self.torch_ticks > 0:
             self.torch_ticks -= 1
@@ -189,6 +195,11 @@ class Game:
         self.last_direction: Direction = (0, 0)
         self.maze: Maze = self._create_level_maze()
         self.player.start_level(self.maze.start, self.maze)
+        self._level_snapshot: tuple[int, int, tuple[str, ...]] = (
+            self.player.score,
+            self.player.steps,
+            self.player.items,
+        )
 
     def _create_level_maze(self) -> Maze:
         if self.custom_file:
@@ -202,6 +213,26 @@ class Game:
     def _load_level(self) -> None:
         self.maze = self._create_level_maze()
         self.player.start_level(self.maze.start, self.maze)
+        self._level_snapshot = (self.player.score, self.player.steps, self.player.items)
+
+    def restart_level(self) -> str:
+        """Перезапускає поточний рівень із тією самою картою та знімком стану на вході в рівень."""
+        if self.maze.raw_field:
+            source = self.custom_file or f"restart-level-{self.level_index + 1}"
+            self.maze = build_maze_from_field([row[:] for row in self.maze.raw_field], source)
+        else:
+            self.maze = self._create_level_maze()
+        saved_score, saved_steps, saved_items = self._level_snapshot
+        self.player.score = saved_score
+        self.player.steps = saved_steps
+        self.player.restore_items(saved_items)
+        self.player.torch_ticks = 0
+        self.freeze_ticks = 0
+        self.outcome = None
+        self.lose_reason = None
+        self.last_direction = (0, 0)
+        self.player.start_level(self.maze.start, self.maze)
+        return "Рівень перезапущено з початку."
 
     @property
     def is_over(self) -> bool:
@@ -217,6 +248,57 @@ class Game:
                 return enemy
         return None
 
+    def _resolve_enemy_contact(
+        self,
+        enemy: Enemy,
+        messages: list[str],
+        *,
+        push_back_to: Position | None = None,
+        occupied: set[Position] | None = None,
+        other_occupied: set[Position] | None = None,
+        before_enemy_turn: bool = False,
+    ) -> bool:
+        """Обробляє зіткнення з активним ворогом. Повертає True, якщо щит Егіда врятував гравця."""
+        if self.player.consume_item("егіда"):
+            enemy.stun_ticks = AEGIS_STUN_TURNS + (1 if before_enemy_turn else 0)
+            enemy.charge_dir = None
+            enemy.chase_ticks = 0
+
+            blocked_cells = (
+                other_occupied
+                if other_occupied is not None
+                else {e.pos for e in self.maze.enemies if e.alive and e is not enemy}
+            )
+            candidates: list[Position] = []
+            if push_back_to is not None:
+                candidates.append(push_back_to)
+            ldx, ldy = self.last_direction
+            if (ldx, ldy) != (0, 0):
+                candidates.append((enemy.pos[0] + ldx, enemy.pos[1] + ldy))
+            for ddx, ddy in DIRECTIONS.values():
+                candidates.append((enemy.pos[0] + ddx, enemy.pos[1] + ddy))
+
+            for cand in candidates:
+                if cand == self.player.pos or cand in blocked_cells or cand not in self.maze:
+                    continue
+                if self.maze.get_tile(cand).symbol in ("#", "D", "X", "~"):
+                    continue
+                if occupied is not None:
+                    occupied.discard(enemy.pos)
+                    occupied.add(cand)
+                enemy.pos = cand
+                break
+
+            messages.append(
+                f"Щит Егіда врятував від удару ({enemy.name}) — ворога оглушено на {AEGIS_STUN_TURNS} ходи!"
+            )
+            return True
+
+        self.outcome = "lose"
+        self.lose_reason = f"Тебе наздогнав {enemy.name}!"
+        messages.append(self.lose_reason)
+        return False
+
     def _advance_enemy_step(
         self,
         enemy: Enemy,
@@ -225,31 +307,43 @@ class Game:
         other_occupied: set[Position],
         messages: list[str],
     ) -> str:
-        """Виконує 1 крок ворога в next_pos: перевіряє гравця, лід і пастки. Повертає 'lose', 'dead' або 'moved'."""
-        dx = next_pos[0] - enemy.pos[0]
-        dy = next_pos[1] - enemy.pos[1]
-        occupied.discard(enemy.pos)
+        """Виконує 1 крок ворога в next_pos: перевіряє гравця, лід і пастки. Повертає 'lose', 'blocked', 'dead' або 'moved'."""
+        prev_pos = enemy.pos
+        dx = next_pos[0] - prev_pos[0]
+        dy = next_pos[1] - prev_pos[1]
+        occupied.discard(prev_pos)
         enemy.pos = next_pos
         occupied.add(enemy.pos)
 
         if enemy.pos == self.player.pos:
-            self.outcome = "lose"
-            self.lose_reason = f"Тебе наздогнав {enemy.name}!"
-            messages.append(self.lose_reason)
+            if self._resolve_enemy_contact(
+                enemy,
+                messages,
+                push_back_to=prev_pos,
+                occupied=occupied,
+                other_occupied=other_occupied,
+            ):
+                return "blocked"
             return "lose"
 
         tile = self.maze.get_tile(enemy.pos)
         # Лід змушує ворога проковзнути на 1 клітинку далі в тому ж напрямку
         if tile.symbol == "=":
+            pre_slide_pos = enemy.pos
             slide_pos = (enemy.pos[0] + dx, enemy.pos[1] + dy)
             if enemy.can_step_on(self.maze, slide_pos, other_occupied):
-                occupied.discard(enemy.pos)
+                occupied.discard(pre_slide_pos)
                 enemy.pos = slide_pos
                 occupied.add(enemy.pos)
                 if enemy.pos == self.player.pos:
-                    self.outcome = "lose"
-                    self.lose_reason = f"Тебе наздогнав {enemy.name}!"
-                    messages.append(self.lose_reason)
+                    if self._resolve_enemy_contact(
+                        enemy,
+                        messages,
+                        push_back_to=pre_slide_pos,
+                        occupied=occupied,
+                        other_occupied=other_occupied,
+                    ):
+                        return "blocked"
                     return "lose"
                 tile = self.maze.get_tile(enemy.pos)
 
@@ -369,11 +463,9 @@ class Game:
 
         messages: list[str] = []
         hit_enemy = self._active_enemy_at(new_pos)
-        if hit_enemy:
-            self.outcome = "lose"
-            self.lose_reason = f"Тебе наздогнав {hit_enemy.name}!"
+        if hit_enemy and not self._resolve_enemy_contact(hit_enemy, messages, before_enemy_turn=True):
             self.player.reveal_around(self.maze)
-            return [self.lose_reason]
+            return messages
 
         message = tile.on_enter(self, new_pos)
         if message:
@@ -386,11 +478,9 @@ class Game:
 
         # На випадок, якщо гравця занесло на льоді чи телепортом на активного ворога
         slid_enemy = self._active_enemy_at(self.player.pos)
-        if slid_enemy:
-            self.outcome = "lose"
-            self.lose_reason = f"Тебе наздогнав {slid_enemy.name}!"
+        if slid_enemy and not self._resolve_enemy_contact(slid_enemy, messages, before_enemy_turn=True):
             self.player.reveal_around(self.maze)
-            return messages + [self.lose_reason]
+            return messages
 
         self._finish_turn(messages, prev_pos)
         return messages
@@ -401,10 +491,8 @@ class Game:
         self.player.steps += 1
         messages: list[str] = []
         enemy = self._active_enemy_at(self.player.pos)
-        if enemy:
-            self.outcome = "lose"
-            self.lose_reason = f"Тебе наздогнав {enemy.name}!"
-            return [self.lose_reason]
+        if enemy and not self._resolve_enemy_contact(enemy, messages, before_enemy_turn=True):
+            return messages
         self._finish_turn(messages)
         return messages or ["Ти перечекав хід."]
 
@@ -474,6 +562,7 @@ class Game:
             "total_levels": self.total_levels,
             "freeze_ticks": self.freeze_ticks,
             "level_style": self.level_style,
+            "level_snapshot": self._level_snapshot,
         }
         with file_path.open("wb") as f:
             pickle.dump(saves, f)
@@ -516,6 +605,17 @@ class Game:
         self.total_levels = int(state.get("total_levels", self.total_levels))
         self.freeze_ticks = int(state.get("freeze_ticks", 0))
         self.level_style = state.get("level_style", self.level_style)
+        raw_snapshot = state.get("level_snapshot")
+        if (
+            isinstance(raw_snapshot, tuple)
+            and len(raw_snapshot) == 3
+            and isinstance(raw_snapshot[0], int)
+            and isinstance(raw_snapshot[1], int)
+            and isinstance(raw_snapshot[2], tuple)
+        ):
+            self._level_snapshot = (raw_snapshot[0], raw_snapshot[1], tuple(str(i) for i in raw_snapshot[2]))
+        else:
+            self._level_snapshot = (player.score, player.steps, player.items)
         self.outcome = None
         self.lose_reason = None
         return "Гру завантажено."

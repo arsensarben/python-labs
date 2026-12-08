@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from game import ENEMY_KILL_BONUS, MINOTAUR_STUN_TURNS, Erebus, Floor, Game, Minotaur
+from game import AEGIS_STUN_TURNS, ENEMY_KILL_BONUS, MINOTAUR_STUN_TURNS, Erebus, Floor, Game, Minotaur
 
 
 def test_erebus_uses_bfs_around_trap(make_game: Callable[..., Game]) -> None:
@@ -101,3 +101,54 @@ def test_freeze_stops_enemies_and_allows_passing_through(make_game: Callable[...
     game.move((1, 0))  # стаємо просто на клітинку замороженого Ереба
     assert game.is_over is False
     assert game.player.pos == start_enemy_pos
+
+
+def test_aegis_absorbs_enemy_attack_stuns_and_pushes_back(make_game: Callable[..., Game]) -> None:
+    """Щит Егіда рятує від 1 смертельного контакту з ворогом, оглушує його на 3 ходи й витрачається."""
+    game = make_game(
+        [
+            "########",
+            "#@A.M.E#",
+            "#......#",
+            "########",
+        ]
+    )
+    minotaur = game.maze.enemies[0]
+    # Підбираємо Егіду на (2, 1) — Мінотавр на (4, 1) бачить пряму лінію та таранить (3,1)->(2,1)
+    messages = game.move((1, 0))
+    assert game.is_over is False
+    assert game.player.has("егіда") is False
+    assert minotaur.stun_ticks == AEGIS_STUN_TURNS
+    assert minotaur.charge_dir is None
+    assert minotaur.pos != game.player.pos
+    assert any("Егіда врятував" in msg for msg in messages)
+
+    # Поки Мінотавр оглушений (3 ходи), гравець живий; після закінчення оглушення повторна атака смертельна
+    for _ in range(AEGIS_STUN_TURNS):
+        game.wait()
+        assert game.is_over is False
+    game.wait()
+    assert game.is_over is True
+    assert game.outcome == "lose"
+
+
+def test_aegis_saves_player_walking_into_erebus(make_game: Callable[..., Game]) -> None:
+    """Навіть якщо гравець сам заходить на активного Ереба з Егідою, щит відбиває удар і оглушує на 3 ходи."""
+    game = make_game(
+        [
+            "########",
+            "#@S...E#",
+            "#......#",
+            "########",
+        ]
+    )
+    erebus = game.maze.enemies[0]
+    assert game.player.collect("егіда") is True
+
+    messages = game.move((1, 0))  # заходимо просто на Ереба (2, 1)
+    assert game.is_over is False
+    assert game.player.pos == (2, 1)
+    assert game.player.has("егіда") is False
+    assert erebus.pos != game.player.pos
+    assert erebus.stun_ticks == AEGIS_STUN_TURNS
+    assert any("Егіда врятував" in msg for msg in messages)

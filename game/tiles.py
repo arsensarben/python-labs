@@ -202,8 +202,23 @@ class FreezeCrystal(Tile):
         return f"Підібрано кристал заморозки! +{self.reward} балів (клавіша 2/Z)"
 
 
+class AegisShield(Tile):
+    symbol = "A"
+    name = "егіда"
+    view = "🛡️ "
+    walkable = True
+    reward: int = 10
+
+    def on_enter(self, game: Game, pos: Position) -> str | None:
+        if not game.player.collect(self.name):
+            return f"Рюкзак заповнений ({MAX_INVENTORY}/{MAX_INVENTORY})! Використай 1 або 2."
+        game.player.score += self.reward
+        game.maze.set_tile(pos, Floor())
+        return f"Підібрано щит Егіда! +{self.reward} балів (автозахист від 1 атаки)"
+
+
 # Символ у файлі -> клас клітинки
 TILE_TYPES: dict[str, type[Tile]] = {
     cls.symbol: cls
-    for cls in (Floor, Wall, Key, Door, Exit, Trap, Portal, CrackedFloor, Ice, Torch, FreezeCrystal)
+    for cls in (Floor, Wall, Key, Door, Exit, Trap, Portal, CrackedFloor, Ice, Torch, FreezeCrystal, AegisShield)
 }

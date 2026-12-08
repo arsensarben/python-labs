@@ -1,6 +1,10 @@
 """Пакет гри Shadow Maze: Лабіринт Тезея."""
 
 from .config import (
+    AEGIS_SPAWN_CHANCE,
+    AEGIS_STUN_TURNS,
+    ASSETS_DIR,
+    BANNER_FILE,
     COMPLETED_STATUS,
     DIRECTIONS,
     ENEMY_KILL_BONUS,
@@ -37,6 +41,7 @@ from .maze import (
 from .storage import load_progress, load_records, make_progress_saver, save_progress, save_result
 from .tiles import (
     TILE_TYPES,
+    AegisShield,
     CrackedFloor,
     Door,
     Exit,
@@ -52,6 +57,11 @@ from .tiles import (
 )
 
 __all__ = [
+    "AEGIS_SPAWN_CHANCE",
+    "AEGIS_STUN_TURNS",
+    "ASSETS_DIR",
+    "AegisShield",
+    "BANNER_FILE",
     "COMPLETED_STATUS",
     "ConsoleRenderer",
     "CrackedFloor",

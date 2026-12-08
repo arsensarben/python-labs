@@ -8,7 +8,7 @@ from collections.abc import Collection, Iterator, Sequence
 from pathlib import Path
 from typing import overload
 
-from .config import DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
+from .config import AEGIS_SPAWN_CHANCE, DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
 from .dungeon import generate_dungeon_field
 from .enemies import ENEMY_CLASSES, Enemy
 from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
@@ -575,6 +575,9 @@ def generate_level_field(
         for _ in range(min(limit, len(leftover))):
             px, py = leftover.pop()
             field[py][px] = symbol
+    if leftover and rng.random() < AEGIS_SPAWN_CHANCE:
+        px, py = leftover.pop()
+        field[py][px] = "A"
 
     # 8. Розставляємо ворогів на безпечній відстані від старту (>= ENEMY_MIN_SPAWN_DIST)
     if enemy_symbols:

@@ -31,7 +31,7 @@ class ConsoleRenderer:
 
     PLAYER_VIEW: str = "😎"
     END_MESSAGES: dict[str, str] = {"win": "Перемога! 🏁", "lose": "Ти програв 💀"}
-    ACTIONS: set[str] = set(DIRECTIONS) | {"E", "Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
+    ACTIONS: set[str] = set(DIRECTIONS) | {"E", "R", "Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
 
     def draw(self, game: Game, last_action: str | None = None) -> None:
         os.system("cls" if os.name == "nt" else "clear")
@@ -40,7 +40,8 @@ class ConsoleRenderer:
         explored_pct = len(player.visited) * 100 // len(game.maze)
         torches = player.count_item("факел")
         freezes = player.count_item("заморозка")
-        bag_info = f"Ф:{torches} З:{freezes} ({len(player.items)}/{MAX_INVENTORY})"
+        aegis = player.count_item("егіда")
+        bag_info = f"Ф:{torches} З:{freezes} Е:{aegis} ({len(player.items)}/{MAX_INVENTORY})"
         effects: list[str] = []
         if player.torch_ticks > 0:
             effects.append(f"Факел:{player.torch_ticks}")
@@ -73,7 +74,7 @@ class ConsoleRenderer:
                         chars.append(str(tile))
                 elif pos in player.visited:
                     # Пам'ять карти за межами світла факела (ворогів у темряві не видно)
-                    if tile.symbol in ("K", "D", "E", "X", "O", "~", "=", "T", "*"):
+                    if tile.symbol in ("K", "D", "E", "X", "O", "~", "=", "T", "*", "A"):
                         chars.append(str(tile))
                     elif tile.symbol == "#":
                         chars.append("▒▒")
@@ -87,7 +88,7 @@ class ConsoleRenderer:
         while True:
             action = (
                 input(
-                    "Хід (W/A/S/D), E — чекати, 1/F — факел, 2/Z — заморозка, "
+                    "Хід (W/A/S/D), E — чекати, R — рестарт, 1/F — факел, 2/Z — заморозка, "
                     "P/L — сейв, C — експорт, M — GUI, Q — вихід: "
                 )
                 .strip()
@@ -95,7 +96,7 @@ class ConsoleRenderer:
             )
             if action in self.ACTIONS:
                 return action
-            print("Помилка! Тільки W, A, S, D, E, 1/F, 2/Z, P, L, C, M або Q.")
+            print("Помилка! Тільки W, A, S, D, E, R, 1/F, 2/Z, P, L, C, M або Q.")
 
     def ask_mode(self) -> str:
         """Вибір інтерфейсу на старті: консоль або вікно Pygame."""
@@ -238,6 +239,8 @@ def run_console_session(
             messages = [used] if used else []
         elif action == "E":
             messages = game.wait()
+        elif action == "R":
+            messages = [game.restart_level()]
         else:
             level_before = game.level_index
             messages = game.move(DIRECTIONS[action])
@@ -245,6 +248,129 @@ def run_console_session(
                 on_level_change(game)
         ui.notify(messages)
     return "over"
+
+
+def _run_game_session(
+    game: Game,
+    ui: ConsoleRenderer,
+    *,
+    mode: str,
+    gui_ui: Any = None,
+    track_campaign: bool = True,
+) -> tuple[str, Any]:
+    """Веде одну ігрову сесію з перемиканням GUI <-> Консоль та підсумком партії."""
+    on_level_change = make_progress_saver(PROGRESS_FILE) if track_campaign else None
+
+    while True:
+        result = "quit"
+        while not game.is_over:
+            if mode == "gui":
+                try:
+                    from .gui import PygameRenderer
+                except ImportError:
+                    ui.notify(["Для GUI встановіть бібліотеку: python -m pip install pygame-ce"])
+                    mode = "console"
+                    continue
+
+                if gui_ui is None:
+                    gui_ui = PygameRenderer()
+                result = gui_ui.run(
+                    game,
+                    DIRECTIONS,
+                    SAVE_FILE,
+                    on_level_change=on_level_change,
+                )
+                if result == "switch":
+                    gui_ui.close()
+                    gui_ui = None
+                    mode = "console"
+                    continue
+                if result == "menu":
+                    return "menu", gui_ui
+                break
+
+            result = run_console_session(game, ui, on_level_change=on_level_change)
+            if result == "switch":
+                mode = "gui"
+                continue
+            break
+
+        if result != "over" and not game.is_over:
+            return result, gui_ui
+
+        save_result(
+            RESULTS_FILE,
+            name=game.player.name,
+            result=game.outcome,
+            steps=game.player.steps,
+            score=game.player.score,
+            level=game.level_index + 1,
+        )
+        if track_campaign and game.outcome == "win" and not game.custom_file:
+            save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)
+            game.delete_save(SAVE_FILE)
+
+        records = load_records(RESULTS_FILE)
+        if gui_ui is not None:
+            end_action = gui_ui.show_end(game, records)
+            if end_action == "restart":
+                game.restart_level()
+                continue
+            return str(end_action), gui_ui
+
+        ui.draw(game)
+        ui.show_end(game.outcome, game.lose_reason)
+        ui.show_top(records)
+        return "quit", gui_ui
+
+
+def _build_game_from_menu(
+    action: str,
+    name: str,
+    progress: dict[str, Any],
+    *,
+    seed: int | None,
+    level_style: str | None,
+) -> tuple[Game, bool]:
+    """Створює об'єкт Game за вибором у головному меню Pygame."""
+    player = Player(name)
+    if action == "boss":
+        return Game(player, custom_file=STORY_LEVELS[TOTAL_LEVELS - 1]), False
+    if action == "dungeon":
+        return (
+            Game(
+                player,
+                level_index=5,
+                total_levels=TOTAL_LEVELS,
+                seed=seed,
+                level_style="dungeon",
+            ),
+            False,
+        )
+
+    level_index = 0
+    if action == "continue":
+        saved_status = progress.get(name)
+        if isinstance(saved_status, tuple) and saved_status[0] > 0:
+            level_index = min(saved_status[0], TOTAL_LEVELS - 1)
+            player.score = saved_status[1]
+            player.steps = saved_status[2]
+            for item in saved_status[3]:
+                player.collect(item)
+    else:
+        save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
+        Game.delete_save_for(SAVE_FILE, name)
+
+    return (
+        Game(
+            player,
+            level_index=level_index,
+            total_levels=TOTAL_LEVELS,
+            seed=seed,
+            level_style=level_style,
+        ),
+        True,
+    )
 
 
 def main(start_gui: bool = False) -> None:
@@ -265,92 +391,115 @@ def main(start_gui: bool = False) -> None:
         ui.show_text(f"Помилка рівня: {error}")
         return
 
-    progress = load_progress(PROGRESS_FILE)
-    reserved = set() if custom_file else {player for player, status in progress.items() if status == COMPLETED_STATUS}
-    name = ui.ask_name(reserved)
-
-    total_levels = 1 if custom_file else TOTAL_LEVELS
-    level_index = 0
-    player = Player(name)
-    if not custom_file:
-        saved_status = progress.get(name)
-        if isinstance(saved_status, tuple) and saved_status[0] > 0:
-            saved_level = min(saved_status[0], total_levels - 1)
-            if ui.ask_continue_or_restart(saved_level + 1, saved_status[1], saved_status[2]):
-                level_index = saved_level
-                player.score = saved_status[1]
-                player.steps = saved_status[2]
-                for item in saved_status[3]:
-                    player.collect(item)
-            else:
-                save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
-                Game.delete_save_for(SAVE_FILE, name)
-
-    game = Game(
-        player,
-        custom_file=custom_file,
-        level_index=level_index,
-        total_levels=total_levels,
-        seed=seed,
-        level_style=level_style,
-    )
-    on_level_change = make_progress_saver(PROGRESS_FILE)
-
-    # Перемикання між консоллю та GUI на одному й тому ж об'єкті Game
     mode = "gui" if (start_gui or force_gui) else ui.ask_mode()
-    result = "quit"
     gui_ui: Any = None
+    last_name: str | None = None
 
     try:
-        while not game.is_over:
-            if mode == "gui":
-                try:
-                    from .gui import PygameRenderer
-                except ImportError:
-                    ui.notify(["Для GUI встановіть бібліотеку: python -m pip install pygame-ce"])
-                    mode = "console"
+        if mode == "gui" and custom_file is None:
+            try:
+                from .gui import PygameRenderer
+            except ImportError:
+                ui.notify(["Для GUI встановіть бібліотеку: python -m pip install pygame-ce"])
+                mode = "console"
+            else:
+                gui_ui = PygameRenderer()
+
+        if mode == "gui" and gui_ui is not None and custom_file is None:
+            while True:
+                progress = load_progress(PROGRESS_FILE)
+                records = load_records(RESULTS_FILE)
+                selection = gui_ui.show_main_menu(progress=progress, records=records, default_name=last_name)
+                if selection is None or selection.action == "quit":
+                    return
+                last_name = selection.player_name
+                game, track_campaign = _build_game_from_menu(
+                    selection.action,
+                    selection.player_name,
+                    progress,
+                    seed=seed,
+                    level_style=level_style,
+                )
+                session_end, gui_ui = _run_game_session(
+                    game,
+                    ui,
+                    mode="gui",
+                    gui_ui=gui_ui,
+                    track_campaign=track_campaign,
+                )
+                if session_end == "menu":
+                    if gui_ui is None:
+                        from .gui import PygameRenderer
+
+                        gui_ui = PygameRenderer()
                     continue
+                return
+
+        progress = load_progress(PROGRESS_FILE)
+        reserved = set() if custom_file else {p for p, status in progress.items() if status == COMPLETED_STATUS}
+        name = ui.ask_name(reserved)
+        last_name = name
+
+        total_levels = 1 if custom_file else TOTAL_LEVELS
+        level_index = 0
+        player = Player(name)
+        if not custom_file:
+            saved_status = progress.get(name)
+            if isinstance(saved_status, tuple) and saved_status[0] > 0:
+                saved_level = min(saved_status[0], total_levels - 1)
+                if ui.ask_continue_or_restart(saved_level + 1, saved_status[1], saved_status[2]):
+                    level_index = saved_level
+                    player.score = saved_status[1]
+                    player.steps = saved_status[2]
+                    for item in saved_status[3]:
+                        player.collect(item)
+                else:
+                    save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
+                    Game.delete_save_for(SAVE_FILE, name)
+
+        game = Game(
+            player,
+            custom_file=custom_file,
+            level_index=level_index,
+            total_levels=total_levels,
+            seed=seed,
+            level_style=level_style,
+        )
+        session_end, gui_ui = _run_game_session(
+            game,
+            ui,
+            mode=mode,
+            gui_ui=gui_ui,
+            track_campaign=custom_file is None,
+        )
+        if session_end == "menu":
+            if gui_ui is None:
+                from .gui import PygameRenderer
 
                 gui_ui = PygameRenderer()
-                result = gui_ui.run(
-                    game,
-                    DIRECTIONS,
-                    SAVE_FILE,
-                    on_level_change=on_level_change,
+            while True:
+                progress = load_progress(PROGRESS_FILE)
+                records = load_records(RESULTS_FILE)
+                selection = gui_ui.show_main_menu(progress=progress, records=records, default_name=last_name)
+                if selection is None or selection.action == "quit":
+                    return
+                last_name = selection.player_name
+                game, track_campaign = _build_game_from_menu(
+                    selection.action,
+                    selection.player_name,
+                    progress,
+                    seed=seed,
+                    level_style=level_style,
                 )
-                if result == "switch":
-                    gui_ui.close()
-                    gui_ui = None
-                    mode = "console"
-                    continue
-                break
-
-            result = run_console_session(game, ui, on_level_change=on_level_change)
-            if result == "switch":
-                mode = "gui"
-                continue
-            break
-
-        if result == "over" or game.is_over:
-            save_result(
-                RESULTS_FILE,
-                name=game.player.name,
-                result=game.outcome,
-                steps=game.player.steps,
-                score=game.player.score,
-                level=game.level_index + 1,
-            )
-            if game.outcome == "win" and not game.custom_file:
-                save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)
-                game.delete_save(SAVE_FILE)
-
-            records = load_records(RESULTS_FILE)
-            if gui_ui is not None:
-                gui_ui.show_end(game, records)
-            else:
-                ui.draw(game)
-                ui.show_end(game.outcome, game.lose_reason)
-                ui.show_top(records)
+                session_end, gui_ui = _run_game_session(
+                    game,
+                    ui,
+                    mode="gui",
+                    gui_ui=gui_ui,
+                    track_campaign=track_campaign,
+                )
+                if session_end != "menu":
+                    return
     finally:
         if gui_ui is not None:
             gui_ui.close()

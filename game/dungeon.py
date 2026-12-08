@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from .config import DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
+from .config import AEGIS_SPAWN_CHANCE, DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
 
 
 @dataclass(frozen=True)
@@ -595,6 +595,9 @@ def generate_dungeon_layout(
         for _ in range(min(limit, len(item_candidates))):
             px, py = item_candidates.pop()
             field[py][px] = symbol
+    if item_candidates and rng.random() < AEGIS_SPAWN_CHANCE:
+        px, py = item_candidates.pop()
+        field[py][px] = "A"
 
     # 10. Розставляємо ворогів у далеких кімнатах (ніколи в стартовій кімнаті й не ближче ENEMY_MIN_SPAWN_DIST)
     if enemy_symbols:
