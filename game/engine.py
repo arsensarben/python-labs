@@ -80,10 +80,12 @@ class Player:
 
     @property
     def score(self) -> int:
+        """Поточна кількість балів гравця (керується через валідований setter)."""
         return self._score
 
     @score.setter
     def score(self, value: int) -> None:
+        """Забороняє від'ємний рахунок, захищаючи інваріант стану гравця."""
         if value < 0:
             raise ValueError("бали не можуть бути від'ємними")
         self._score = value
@@ -119,6 +121,7 @@ class Player:
                         self.visited.add(cell)
 
     def move_to(self, pos: Position) -> None:
+        """Переносить гравця на клітинку pos, додає її у visited та збільшує лічильник кроків."""
         self.pos = pos
         self.visited.add(pos)
         self.steps += 1
@@ -141,6 +144,7 @@ class Player:
         return True
 
     def count_item(self, item: str) -> int:
+        """Скільки одиниць предмета `item` лежить у рюкзаку."""
         return self.__inventory.count(item)
 
     def restore_items(self, items: Sequence[str]) -> None:
@@ -148,10 +152,12 @@ class Player:
         self.__inventory = list(items)[:MAX_INVENTORY]
 
     def tick_effects(self) -> None:
+        """Зменшує таймери особистих ефектів гравця (факел) на 1 хід."""
         if self.torch_ticks > 0:
             self.torch_ticks -= 1
 
     def has(self, item: str) -> bool:
+        """Перевіряє наявність ключа в кишені або предмета в рюкзаку."""
         return self.__has_key if item == "ключ" else item in self.__inventory
 
     def start_level(self, pos: Position, maze: Maze | None = None) -> None:
@@ -210,6 +216,7 @@ class Game:
         return f"{self.player.name}{ENDLESS_KEY_SUFFIX}" if self.endless else self.player.name
 
     def _create_level_maze(self) -> Maze:
+        """Створює об'єкт Maze для поточного рівня (з файла, нескінченного або сюжетного генератора)."""
         if self.custom_file:
             return Maze.from_file(self.custom_file)
         if self.endless:
@@ -222,6 +229,7 @@ class Game:
         return Maze.generate(self.level_index + 1, seed=level_seed, style=self.level_style)
 
     def _load_level(self) -> None:
+        """Завантажує наступний поверх і фіксує знімок стану для чесного рестарту."""
         self.maze = self._create_level_maze()
         self.player.start_level(self.maze.start, self.maze)
         self._level_snapshot = (self.player.score, self.player.steps, self.player.items)
@@ -271,10 +279,12 @@ class Game:
     ) -> bool:
         """Обробляє зіткнення з активним ворогом. Повертає True, якщо щит Егіда врятував гравця."""
         if self.player.consume_item("егіда"):
+            # Якщо контакт стався у фазі ходу гравця, _move_enemies() одразу спише 1 тік, тому даємо +1
             enemy.stun_ticks = AEGIS_STUN_TURNS + (1 if before_enemy_turn else 0)
             enemy.charge_dir = None
             enemy.chase_ticks = 0
 
+            # Відштовхуємо ворога з клітинки гравця: пріоритет — попередня позиція, напрям руху, будь-яка безпечна сусідня
             blocked_cells = (
                 other_occupied
                 if other_occupied is not None
@@ -430,6 +440,7 @@ class Game:
                             break
                     continue
 
+            # Кожен ENEMY_REST_INTERVAL-й крок погоні ворог робить паузу, щоб гравець міг відірватися
             enemy.chase_ticks += 1
             if enemy.chase_ticks % ENEMY_REST_INTERVAL == 0:
                 continue
@@ -510,6 +521,8 @@ class Game:
     @require_active_game(_game_over_message)
     def use_item(self, item_name: str) -> str | None:
         """Застосовує активний предмет із рюкзака: 'факел' або 'заморозка'."""
+        if item_name not in ("факел", "заморозка"):
+            return f"Предмет «{item_name}» не активується вручну."
         if not self.player.consume_item(item_name):
             return f"У рюкзаку немає предмета «{item_name}»."
 
@@ -517,10 +530,8 @@ class Game:
             self.player.torch_ticks += TORCH_DURATION
             self.player.reveal_around(self.maze)
             return f"Факел запалено! Огляд {TORCH_VISION_RADIUS} на {self.player.torch_ticks} кроків."
-        if item_name == "заморозка":
-            self.freeze_ticks += FREEZE_DURATION
-            return f"Заморозку активовано на {self.freeze_ticks} кроків!"
-        return None
+        self.freeze_ticks += FREEZE_DURATION
+        return f"Заморозку активовано на {self.freeze_ticks} кроків!"
 
     def complete_level(self) -> str | None:
         """Гравець дійшов до виходу: наступний рівень або перемога."""
@@ -536,6 +547,7 @@ class Game:
         return None
 
     def keys_left(self) -> int:
+        """Кількість незібраних ключів K, що залишилися на поточному рівні."""
         return len(self.maze.find(Key))
 
     @staticmethod

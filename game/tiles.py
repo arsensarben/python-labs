@@ -46,6 +46,8 @@ class Tile:
 
 
 class Floor(Tile):
+    """Звичайна безпечна підлога, по якій можуть ходити гравець і вороги."""
+
     symbol = "."
     name = "підлога"
     view = "  "
@@ -53,12 +55,16 @@ class Floor(Tile):
 
 
 class Wall(Tile):
+    """Непрохідна кам'яна стіна периметра, коридорів або колон."""
+
     symbol = "#"
     name = "стіна"
     view = "██"  # подвійний блок, щоб сітка не "пливла"
 
 
 class Key(Tile):
+    """Ключ рівня: відчиняє двері D та приносить +10 балів."""
+
     symbol = "K"
     name = "ключ"
     view = "🗝️ "
@@ -72,6 +78,8 @@ class Key(Tile):
 
 
 class Door(Tile):
+    """Зачинені двері: пропускають гравця лише за наявності ключа K і зникають назавжди."""
+
     symbol = "D"
     name = "двері"
     view = "🔒"
@@ -87,10 +95,13 @@ class Door(Tile):
         return None
 
     def passable_for_search(self, doors_open: bool) -> bool:
+        # Для BFS-перевірки досяжності: при doors_open=False двері блокують прохід
         return doors_open
 
 
 class Exit(Tile):
+    """Вихід із поверху: переводить на наступний рівень або завершує кампанію перемогою."""
+
     symbol = "E"
     name = "вихід"
     view = "🏁"
@@ -102,6 +113,8 @@ class Exit(Tile):
 
 
 class Trap(Tile):
+    """Смертельна пастка: миттєва поразка для гравця, а ворогів знищує за +25 балів."""
+
     symbol = "X"
     name = "пастка"
     view = "☠️ "
@@ -117,6 +130,8 @@ class Trap(Tile):
 
 
 class Portal(Tile):
+    """Парний портал: миттєво переносить гравця на другий портал рівня без зациклення."""
+
     symbol = "O"
     name = "портал"
     view = "🌀"
@@ -135,6 +150,8 @@ class Portal(Tile):
 
 
 class CrackedFloor(Tile):
+    """Крихка підлога: без заморозки після кроку гравця стає пасткою X позаду нього."""
+
     symbol = "~"
     name = "крихка підлога"
     view = "≈≈"
@@ -148,6 +165,8 @@ class CrackedFloor(Tile):
 
 
 class Ice(Tile):
+    """Лід: змушує гравця проковзнути ще на 1 клітинку в напрямку останнього ходу."""
+
     symbol = "="
     name = "лід"
     view = "=="
@@ -165,6 +184,9 @@ class Ice(Tile):
         game.player.pos = slide_pos
         game.player.visited.add(slide_pos)
         game.player.reveal_around(game.maze)
+        # Якщо на клітинці ковзання стоїть ворог, не запускаємо портал/вихід — зіткнення обробить Game.move()
+        if game._active_enemy_at(slide_pos) is not None:
+            return "Ковзання по льоду!"
         game.player.score += next_tile.points
         if not isinstance(next_tile, Ice):
             extra = next_tile.on_enter(game, slide_pos)
@@ -173,6 +195,8 @@ class Ice(Tile):
 
 
 class Torch(Tile):
+    """Активний предмет Факел: кладеться в рюкзак (+5 балів), розширює огляд до 7 клітинок."""
+
     symbol = "T"
     name = "факел"
     view = "🔦"
@@ -188,6 +212,8 @@ class Torch(Tile):
 
 
 class FreezeCrystal(Tile):
+    """Активний предмет Кристал заморозки: зупиняє ворогів на 6 ходів і фіксує крихку підлогу."""
+
     symbol = "*"
     name = "заморозка"
     view = "❄️ "
@@ -203,6 +229,8 @@ class FreezeCrystal(Tile):
 
 
 class AegisShield(Tile):
+    """Рідкісний пасивний щит Егіда (35% на процедурних рівнях): автоматично рятує від 1 удару ворога."""
+
     symbol = "A"
     name = "егіда"
     view = "🛡️ "

@@ -9,13 +9,16 @@ import pytest
 
 from game import (
     COMPLETED_STATUS,
+    ConsoleRenderer,
     Game,
     load_progress,
     load_records,
     make_progress_saver,
     parse_cli_args,
+    safe_int,
     save_progress,
     save_result,
+    top_win_records,
 )
 
 
@@ -80,3 +83,20 @@ def test_parse_cli_args(
 ) -> None:
     """Перевіряє розбір CLI-аргументів запуску гри (файл, --gui, --seed, --dungeon/--maze/--endless)."""
     assert parse_cli_args(argv) == expected
+
+
+def test_top_win_records_and_show_top_ignore_malformed_scores(capsys: pytest.CaptureFixture[str]) -> None:
+    """Пошкоджений score або відсутні поля в results.txt не валять сортування та вивід рекордів."""
+    assert safe_int("abc", default=0) == 0
+    records = [
+        {"name": "Битий", "result": "win", "score": "not-a-number"},
+        {"name": "Тезей", "result": "win", "score": "420", "steps": "95", "date": "2026-12-08"},
+        {"name": "Аріадна", "result": "lose", "score": "999", "steps": "10", "date": "2026-12-08"},
+    ]
+    top = top_win_records(records, limit=3)
+    assert [r["name"] for r in top] == ["Тезей", "Битий"]
+
+    ConsoleRenderer().show_top(records, count=3)
+    out = capsys.readouterr().out
+    assert "Тезей" in out
+    assert "Битий" in out

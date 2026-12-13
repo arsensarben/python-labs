@@ -21,14 +21,17 @@ class Room:
 
     @property
     def x2(self) -> int:
+        """Права межа кімнати (включно)."""
         return self.x + self.w - 1
 
     @property
     def y2(self) -> int:
+        """Нижня межа кімнати (включно)."""
         return self.y + self.h - 1
 
     @property
     def center(self) -> Position:
+        """Центральна клітинка кімнати (орієнтир для з'єднання коридорами MST)."""
         return (self.x + self.w // 2, self.y + self.h // 2)
 
     def cells(self) -> list[Position]:
@@ -170,6 +173,7 @@ def _prim_mst(rooms: Sequence[Room]) -> list[tuple[int, int]]:
     if n <= 1:
         return []
 
+    # На кожному кроці додаємо найкоротше ребро від уже підключеної кімнати до ще непідключеної
     in_tree = {0}
     edges: list[tuple[int, int]] = []
     while len(in_tree) < n:
@@ -185,7 +189,8 @@ def _prim_mst(rooms: Sequence[Room]) -> list[tuple[int, int]]:
                 if d < best_dist:
                     best_dist = d
                     best_edge = (u, v)
-        assert best_edge is not None
+        if best_edge is None:
+            raise RuntimeError("Не вдалося побудувати мінімальне остовне дерево кімнат.")
         edges.append(best_edge)
         in_tree.add(best_edge[1])
     return edges
@@ -260,6 +265,8 @@ def _creates_wide_corridor(
     new_pts = set(points)
     bad = 0
     height, width = len(field), len(field[0])
+    # Перевіряємо всі чотири 2x2 квадрати навколо кожної клітинки коридору поза кімнатами:
+    # якщо квадрат повністю стане підлогою, коридор «злипнеться» у подвійну ширину
     for px, py in points:
         if (px, py) in room_cells:
             continue
@@ -505,7 +512,19 @@ def generate_dungeon_layout(
             best_bridge_len = len(segment)
             bridge_path = segment
 
-    assert bridge_path is not None
+    if bridge_path is None:
+        raw_path = _bfs_path_avoiding(width, height, rooms[exit_parent_idx].center, exit_room.center, set())
+        if raw_path is not None:
+            trimmed_fb: list[Position] = []
+            for pt in raw_path:
+                trimmed_fb.append(pt)
+                if pt in exit_border:
+                    break
+            if trimmed_fb and trimmed_fb[-1] in exit_border:
+                last_a_fb = max((i for i, pt in enumerate(trimmed_fb) if pt in zone_a_walkable), default=0)
+                bridge_path = trimmed_fb[last_a_fb:]
+    if bridge_path is None:
+        raise RuntimeError("Не вдалося прокласти вхідний коридор до кімнати виходу.")
     door_pos = bridge_path[-1]
     for px, py in bridge_path[:-1]:
         field[py][px] = "."

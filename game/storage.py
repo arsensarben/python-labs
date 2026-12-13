@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,6 +25,21 @@ def save_result(path: str | Path, **stats: Any) -> None:
     line = ";".join(f"{key}={value}" for key, value in record.items())
     with file_path.open("a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+def safe_int(value: Any, default: int = 0) -> int:
+    """Безпечно перетворює значення на int (не кидає ValueError/TypeError на битих рядках)."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def top_win_records(records: Sequence[Mapping[str, str]], limit: int = 3) -> list[Mapping[str, str]]:
+    """Повертає до `limit` найкращих переможних записів, відсортованих за балами."""
+    wins = [rec for rec in records if rec.get("result") == "win"]
+    wins.sort(key=lambda rec: safe_int(rec.get("score")), reverse=True)
+    return wins[:limit]
 
 
 def load_records(path: str | Path) -> list[dict[str, str]]:
@@ -115,10 +130,11 @@ def delete_progress(path: str | Path, name: str) -> None:
 
 
 def make_progress_saver(path: str | Path) -> Callable[[Game], None]:
-    """Фабрика-замикання: створює колбек збереження прогресу в конкретний файл."""
+    """Фабрика-замикання: повертає колбек, що захоплює шлях `target` і зберігає прогрес гри."""
     target = Path(path)
 
     def save_on_level_change(game: Game) -> None:
+        # Замикання використовує змінну target із зовнішньої функції без глобального стану
         save_progress(
             target,
             game.save_key,

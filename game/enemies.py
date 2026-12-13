@@ -97,6 +97,7 @@ class Enemy(ABC):
         if not found:
             return None
 
+        # Відновлюємо маршрут назад від target_pos до першої клітинки після self.pos
         step = target_pos
         while True:
             prev = parent[step]
@@ -146,7 +147,7 @@ class Minotaur(Enemy):
     """Мінотавр (M): у темряві та при наближенні йде 1 кроком, а по прямій лінії таранить (2 кроки) до удару об стіну."""
 
     symbol = "M"
-    name = "мінотавр"
+    name = "Мінотавр"
     view = "🐂"
     steps_per_turn = 1
 
@@ -175,10 +176,12 @@ class Minotaur(Enemy):
         occupied: Collection[Position],
         in_sight: bool = True,
     ) -> Position | None:
+        """Жадібно скорочує відстань по X або Y (у світлі не обходить пастки, у темряві йде обережніше)."""
         sx, sy = self.pos
         tx, ty = target_pos
         blocked = ("#", "D") if in_sight else ("#", "D", "X", "~", "=")
 
+        # Пробуємо спершу горизонтальний, а потім вертикальний крок у бік гравця
         for cand in (
             (sx + (1 if tx > sx else -1), sy) if tx != sx else None,
             (sx, sy + (1 if ty > sy else -1)) if ty != sy else None,
@@ -187,6 +190,7 @@ class Minotaur(Enemy):
                 if maze.get_tile(cand).symbol not in blocked:
                     return cand
 
+        # Поза оглядом гравця використовуємо обхід перешкод, щоб ворог не застрягав у стіні
         if not in_sight:
             return self._bfs_next_step(maze, target_pos, occupied, {"#", "D", "X", "~", "="})
 

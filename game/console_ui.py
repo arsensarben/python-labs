@@ -22,7 +22,15 @@ from .config import (
 from .engine import Game, Player
 from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
 from .maze import Maze
-from .storage import delete_progress, load_progress, load_records, make_progress_saver, save_progress, save_result
+from .storage import (
+    delete_progress,
+    load_progress,
+    load_records,
+    make_progress_saver,
+    save_progress,
+    save_result,
+    top_win_records,
+)
 
 # ===================== Консольний вивід =====================
 
@@ -35,6 +43,7 @@ class ConsoleRenderer:
     ACTIONS: set[str] = set(DIRECTIONS) | {"E", "R", "Q", "P", "L", "M", "C", "1", "2", "F", "Z"}
 
     def draw(self, game: Game, last_action: str | None = None) -> None:
+        """Очищує термінал та виводить HUD і карту лабіринту з туманом війни й пам'яттю карти."""
         os.system("cls" if os.name == "nt" else "clear")
         player = game.player
 
@@ -87,6 +96,7 @@ class ConsoleRenderer:
             print("".join(chars))
 
     def ask_action(self) -> str:
+        """Зчитує й перевіряє команду гравця в консолі, доки не буде введено допустиму клавішу."""
         while True:
             action = (
                 input(
@@ -109,7 +119,7 @@ class ConsoleRenderer:
         """Питає ім'я гравця; зарезервовані ніки переможців заборонені."""
         while True:
             raw = input("Ім'я гравця: ").strip()
-            name = "".join(ch for ch in raw if ch not in ";=") or "Гравець"
+            name = "".join(ch for ch in raw if ch not in ";=:") or "Гравець"
             if name in reserved_names:
                 print("Цей нік вже пройшов гру і зарезервований! Введи інше ім'я.")
                 continue
@@ -129,6 +139,7 @@ class ConsoleRenderer:
             print("Введи 1 або 2.")
 
     def ask_yes(self, question: str) -> bool:
+        """Запитує підтвердження так/ні (Y) у консолі."""
         return input(f"{question} (Y — так, інше — ні): ").strip().upper() == "Y"
 
     def notify(self, messages: Sequence[str]) -> None:
@@ -138,9 +149,11 @@ class ConsoleRenderer:
             input("(Натисни Enter)")
 
     def show_text(self, text: str) -> None:
+        """Друкує службовий текст у консоль."""
         print(text)
 
     def show_end(self, outcome: str | None, lose_reason: str | None = None) -> None:
+        """Виводить підсумок партії (перемога або причина поразки)."""
         if outcome == "lose" and lose_reason:
             print(f"{lose_reason} 💀")
             return
@@ -148,16 +161,21 @@ class ConsoleRenderer:
 
     def show_top(self, records: Sequence[dict[str, str]], count: int = 3) -> None:
         """Друкує найкращі перемоги за балами."""
-        wins = [rec for rec in records if rec.get("result") == "win"]
-        wins.sort(key=lambda rec: int(rec.get("score", 0)), reverse=True)
+        wins = top_win_records(records, count)
         if not wins:
             print("Рекордів ще немає.")
             return
 
-        best, *others = wins[:count]
-        print(f"Рекорд: {best.get('name', '?')} — {best['score']} балів за {best['steps']} кроків ({best['date']})")
+        best, *others = wins
+        print(
+            f"Рекорд: {best.get('name', '?')} — {best.get('score', '0')} балів "
+            f"за {best.get('steps', '?')} кроків ({best.get('date', '-')})"
+        )
         for place, rec in enumerate(others, start=2):
-            print(f"  {place}. {rec.get('name', '?')} — {rec['score']} балів за {rec['steps']} кроків ({rec['date']})")
+            print(
+                f"  {place}. {rec.get('name', '?')} — {rec.get('score', '0')} балів "
+                f"за {rec.get('steps', '?')} кроків ({rec.get('date', '-')})"
+            )
 
 
 # ===================== Запуск =====================
@@ -177,7 +195,7 @@ def setup_console() -> None:
 
 
 def parse_cli_args(argv: Sequence[str]) -> tuple[str | None, bool, int | None, str | None]:
-    """Розбирає аргументи запуску: `<карта.txt>`, `--gui`, `--seed <число>`, `--dungeon` / `--maze`."""
+    """Розбирає аргументи запуску: `<карта.txt>`, `--gui`, `--seed <число>`, `--dungeon` / `--maze` / `--endless`."""
     custom_file: str | None = None
     force_gui = False
     seed: int | None = None
@@ -381,19 +399,21 @@ def _build_game_from_menu(
         save_progress(PROGRESS_FILE, name, 0, 0, 0, ())
         Game.delete_save_for(SAVE_FILE, name)
 
+    campaign_style = None if level_style == "endless" else level_style
     return (
         Game(
             player,
             level_index=level_index,
             total_levels=TOTAL_LEVELS,
             seed=seed,
-            level_style=level_style,
+            level_style=campaign_style,
         ),
         True,
     )
 
 
 def main(start_gui: bool = False) -> None:
+    """Головна точка входу: валідує сюжетні карти, запускає GUI-меню або консольний режим і керує сесіями."""
     setup_console()
     ui = ConsoleRenderer()
 
@@ -411,11 +431,12 @@ def main(start_gui: bool = False) -> None:
         ui.show_text(f"Помилка рівня: {error}")
         return
 
-    mode = "gui" if (start_gui or force_gui) else ui.ask_mode()
     gui_ui: Any = None
     last_name: str | None = None
+    initial_menu_idx = 1 if level_style == "endless" else 0
 
     try:
+        mode = "gui" if (start_gui or force_gui) else ui.ask_mode()
         if mode == "gui" and custom_file is None:
             try:
                 from .gui import PygameRenderer
@@ -429,7 +450,13 @@ def main(start_gui: bool = False) -> None:
             while True:
                 progress = load_progress(PROGRESS_FILE)
                 records = load_records(RESULTS_FILE)
-                selection = gui_ui.show_main_menu(progress=progress, records=records, default_name=last_name)
+                selection = gui_ui.show_main_menu(
+                    progress=progress,
+                    records=records,
+                    default_name=last_name,
+                    initial_selected=initial_menu_idx,
+                )
+                initial_menu_idx = 0
                 if selection is None or selection.action == "quit":
                     return
                 last_name = selection.player_name
@@ -531,6 +558,8 @@ def main(start_gui: bool = False) -> None:
                 )
                 if session_end != "menu":
                     return
+    except (KeyboardInterrupt, EOFError):
+        ui.show_text("\nВихід з гри...")
     finally:
         if gui_ui is not None:
             gui_ui.close()

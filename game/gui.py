@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pygame
 
 from .config import COMPLETED_STATUS, ENDLESS_KEY_SUFFIX, MAX_INVENTORY, Direction, Position
+from .storage import top_win_records
 
 if TYPE_CHECKING:
     from .enemies import Enemy
@@ -148,8 +149,21 @@ def _pick_default_name(progress: Mapping[str, Any], preferred: str | None = None
 
 
 def _sanitize_name(raw: str) -> str:
-    cleaned = "".join(ch for ch in raw if ch not in ";=").strip()
+    """Очищує ім'я гравця від службових роздільників файлів (`;`, `=`, `:`) і обмежує довжину до 18 символів."""
+    cleaned = "".join(ch for ch in raw if ch not in ";=:").strip()
     return cleaned[:18] or "Тезей"
+
+
+# 2D-навігація клавішами для сітки головного меню 1 + 2x2:
+#   [     0     ]
+#   [ 1 ] | [ 2 ]
+#   [ 3 ] | [ 4 ]
+_MENU_NAV_5: dict[str, dict[int, int]] = {
+    "up": {0: 3, 1: 0, 2: 0, 3: 1, 4: 2},
+    "down": {0: 1, 1: 3, 2: 4, 3: 0, 4: 0},
+    "left": {0: 0, 1: 2, 2: 1, 3: 4, 4: 3},
+    "right": {0: 0, 1: 2, 2: 1, 3: 4, 4: 3},
+}
 
 
 def _enable_dpi_awareness() -> None:
@@ -283,6 +297,7 @@ class PygameRenderer:
 
     @staticmethod
     def _make_glow(glow_r: int) -> pygame.Surface:
+        """Створює м'яку багатошарову напівпрозору ауру світла факела навколо Тезея."""
         surf = pygame.Surface((glow_r * 2, glow_r * 2), pygame.SRCALPHA)
         for radius, alpha in ((glow_r, 10), (int(glow_r * 0.72), 16), (int(glow_r * 0.42), 22)):
             pygame.draw.circle(surf, (255, 210, 120, alpha), (glow_r, glow_r), radius)
@@ -475,6 +490,7 @@ class PygameRenderer:
         self._menu_sparks = alive
 
     def _draw_menu_sparks(self) -> None:
+        """Малює фонові іскри в головному меню з плавною появою та згасанням по синусоїді."""
         for p in self._menu_sparks:
             ratio = max(0.0, min(1.0, p.life / p.max_life))
             alpha = int(175 * math.sin(ratio * math.pi))
@@ -1205,7 +1221,8 @@ class PygameRenderer:
 
         self._draw_menu_sparks()
 
-        items, status_text, status_color = self._build_main_menu_items(player_name, progress)
+        effective_name = _sanitize_name(player_name)
+        items, status_text, status_color = self._build_main_menu_items(effective_name, progress)
         panel_rect, name_rect, btn_rects = self._layout_main_menu(width, height, items, ui_scale=ui_scale)
         pad = int(round(22 * ui_scale))
 
@@ -1288,16 +1305,15 @@ class PygameRenderer:
         title = m_big.render("ТОП РЕКОРДІВ", True, COLORS["gold_bright"])
         self.screen.blit(title, (box.centerx - title.get_width() // 2, box.top + 20))
 
-        wins = [rec for rec in records if rec.get("result") == "win"]
-        wins.sort(key=lambda rec: int(rec.get("score", 0)), reverse=True)
+        wins = top_win_records(records, 7)
 
         y = box.top + int(round(78 * ui_scale))
         if wins:
-            for place, rec in enumerate(wins[:7], start=1):
+            for place, rec in enumerate(wins, start=1):
                 color = COLORS["gold_bright"] if place == 1 else (COLORS["text"] if place <= 3 else COLORS["muted"])
                 line = (
                     f"{place}. {rec.get('name', '?')} — {rec.get('score', '0')} балів  "
-                    f"({rec.get('steps', '0')} кроків, {rec.get('date', '')})"
+                    f"({rec.get('steps', '?')} кроків, {rec.get('date', '-')})"
                 )
                 surf = m_font.render(line, True, color)
                 if surf.get_width() > box.width - 44:
@@ -1325,10 +1341,11 @@ class PygameRenderer:
         progress: Mapping[str, Any],
         records: Sequence[Mapping[str, str]],
         default_name: str | None = None,
+        initial_selected: int = 0,
     ) -> MenuSelection:
         """Інтерактивне головне меню з підтримкою мишки, клавіатури та введення імені."""
         player_name = _pick_default_name(progress, preferred=default_name)
-        selected_idx = 0
+        selected_idx = initial_selected
         editing_name = False
         show_records = False
         notice: str | None = None
@@ -1372,7 +1389,9 @@ class PygameRenderer:
                         editing_name = True
                         notice = None
                         continue
-                    editing_name = False
+                    if editing_name:
+                        player_name = _sanitize_name(player_name)
+                        editing_name = False
                     for idx, rect in enumerate(btn_rects):
                         if rect.collidepoint(event.pos):
                             selected_idx = idx
@@ -1392,7 +1411,7 @@ class PygameRenderer:
                         elif event.key == pygame.K_BACKSPACE:
                             player_name = player_name[:-1]
                             notice = None
-                        elif event.unicode and event.unicode.isprintable() and event.unicode not in ";=":
+                        elif event.unicode and event.unicode.isprintable() and event.unicode not in ";=:":
                             if len(player_name) < 18:
                                 player_name += event.unicode
                                 notice = None
@@ -1404,16 +1423,32 @@ class PygameRenderer:
                     elif event.key == pygame.K_ESCAPE:
                         return MenuSelection("quit", _sanitize_name(player_name))
                     elif event.key in (pygame.K_UP, pygame.K_w):
-                        selected_idx = (selected_idx - 1) % len(items)
+                        selected_idx = (
+                            _MENU_NAV_5["up"][selected_idx]
+                            if len(items) == 5
+                            else (selected_idx - 1) % len(items)
+                        )
                         notice = None
                     elif event.key in (pygame.K_DOWN, pygame.K_s):
-                        selected_idx = (selected_idx + 1) % len(items)
+                        selected_idx = (
+                            _MENU_NAV_5["down"][selected_idx]
+                            if len(items) == 5
+                            else (selected_idx + 1) % len(items)
+                        )
                         notice = None
                     elif event.key in (pygame.K_LEFT, pygame.K_a):
-                        selected_idx = (selected_idx - 1) % len(items)
+                        selected_idx = (
+                            _MENU_NAV_5["left"][selected_idx]
+                            if len(items) == 5
+                            else (selected_idx - 1) % len(items)
+                        )
                         notice = None
                     elif event.key in (pygame.K_RIGHT, pygame.K_d):
-                        selected_idx = (selected_idx + 1) % len(items)
+                        selected_idx = (
+                            _MENU_NAV_5["right"][selected_idx]
+                            if len(items) == 5
+                            else (selected_idx + 1) % len(items)
+                        )
                         notice = None
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
                         action, _, _, is_disabled = items[selected_idx]
@@ -1561,6 +1596,8 @@ class PygameRenderer:
         self._shake_frames = 0
 
         while not game.is_over:
+            # Візуальні частинки й затухання тремтіння камери оновлюються на 60 FPS,
+            # тоді як ігрова логіка Game лишається строго покроковою (реагує лише на KEYDOWN)
             self._update_effects(game, emit_torch=True)
             self._draw_frame(game, notice)
 
@@ -1665,14 +1702,14 @@ class PygameRenderer:
             (self.font_bold, "Топ рекордів:", COLORS["key"]),
         ]
 
-        wins = [rec for rec in records if rec.get("result") == "win"]
-        wins.sort(key=lambda rec: int(rec.get("score", 0)), reverse=True)
+        wins = top_win_records(records, 3)
         if wins:
-            for place, rec in enumerate(wins[:3], start=1):
+            for place, rec in enumerate(wins, start=1):
                 lines.append(
                     (
                         self.font,
-                        f"{place}. {rec.get('name', '?')} — {rec['score']} балів за {rec['steps']} кроків ({rec['date']})",
+                        f"{place}. {rec.get('name', '?')} — {rec.get('score', '0')} балів "
+                        f"за {rec.get('steps', '?')} кроків ({rec.get('date', '-')})",
                         COLORS["text"],
                     )
                 )
@@ -1746,6 +1783,7 @@ class PygameRenderer:
             self.clock.tick(30)
 
     def close(self) -> None:
+        """Коректно завершує підсистеми Pygame та закриває вікно."""
         pygame.quit()
 
 

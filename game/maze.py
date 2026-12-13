@@ -130,10 +130,12 @@ class Maze:
         return build_maze_from_field(field, f"generated-{chosen_style}-{level_num}")
 
     def get_tile(self, pos: Position) -> Tile:
+        """Повертає об'єкт клітинки Tile за координатами (x, y)."""
         x, y = pos
         return self.grid[y][x]
 
     def set_tile(self, pos: Position, tile: Tile) -> None:
+        """Замінює клітинку на полі за координатами (x, y) (наприклад, прибирає ключ чи двері)."""
         x, y = pos
         self.grid[y][x] = tile
 
@@ -291,6 +293,8 @@ def _pick_door_cell(
     start: Position,
 ) -> Position:
     """Обирає клітинку-двері в проході між стінами так, щоб за нею була ~третина карти."""
+    # Рахуємо розмір піддерева BFS знизу вгору (від найдальших клітин до старту),
+    # щоб знайти вузьке горлечко, за яким лежить приблизно 33% усіх проходів (Зона Б).
     order = sorted(dist, key=lambda pos: dist[pos], reverse=True)
     subtree: dict[Position, int] = {pos: 1 for pos in dist}
     for pos in order:
@@ -568,6 +572,7 @@ def generate_level_field(
     rng.shuffle(extras)
 
     # Крихку підлогу (~) і лід (=) ставимо тільки там, де всі сусідні проходи лишаються зв'язними
+    # (передаємо extra_blocked=("=",), щоб лід ніколи не був єдиним шляхом і не блокував обхід)
     for symbol, limit in (("~", 3), ("=", 3)):
         added = 0
         for px, py in extras:

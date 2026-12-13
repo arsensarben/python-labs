@@ -17,6 +17,7 @@ from game import (
     TORCH_VISION_RADIUS,
     VISION_RADIUS,
     AegisShield,
+    Erebus,
     Floor,
     Game,
     Maze,
@@ -338,3 +339,31 @@ def test_endless_saves_and_progress_isolated_from_campaign(tmp_path: Path) -> No
     after_del = load_progress(progress_file)
     assert "Арсен" in after_del
     assert endless.save_key not in after_del
+
+
+def test_use_item_does_not_consume_passive_aegis_or_unknown_item(make_game: Callable[..., Game]) -> None:
+    """Ручний виклик use_item('егіда') не витрачає пасивний щит із рюкзака."""
+    game = make_game(["######", "#@A.E#", "######"])
+    game.move(DIRECTIONS["D"])  # підбираємо щит Егіда
+    assert game.player.has("егіда") is True
+
+    msg = game.use_item("егіда")
+    assert msg is not None and "не активується" in msg
+    assert game.player.has("егіда") is True
+
+
+def test_ice_slide_onto_enemy_on_portal_still_triggers_collision(make_game: Callable[..., Game]) -> None:
+    """Ковзання по льоду на портал, де стоїть активний ворог, не дозволяє пролетіти крізь ворога."""
+    game = make_game(
+        [
+            "#########",
+            "#@=O..OE#",
+            "#########",
+        ]
+    )
+    erebus = Erebus((3, 1))
+    game.maze.enemies = [erebus]
+    game.move(DIRECTIONS["D"])  # стаємо на лід (2,1) -> ковзаємо на портал (3,1), де стоїть Ереб
+    assert game.is_over is True
+    assert game.outcome == "lose"
+    assert game.player.pos == (3, 1)

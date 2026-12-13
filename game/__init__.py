@@ -39,7 +39,16 @@ from .maze import (
     load_maze,
     validate_layout,
 )
-from .storage import delete_progress, load_progress, load_records, make_progress_saver, save_progress, save_result
+from .storage import (
+    delete_progress,
+    load_progress,
+    load_records,
+    make_progress_saver,
+    safe_int,
+    save_progress,
+    save_result,
+    top_win_records,
+)
 from .tiles import (
     TILE_TYPES,
     AegisShield,
@@ -124,8 +133,10 @@ __all__ = [
     "parse_cli_args",
     "require_active_game",
     "run_console_session",
+    "safe_int",
     "save_progress",
     "save_result",
     "setup_console",
+    "top_win_records",
     "validate_layout",
 ]
