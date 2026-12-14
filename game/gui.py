@@ -6,7 +6,7 @@ import ctypes
 import math
 import os
 import random
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pygame
 
 from .config import COMPLETED_STATUS, ENDLESS_KEY_SUFFIX, MAX_INVENTORY, Direction, Position
-from .storage import top_win_records
+from .storage import completed_campaign_names, top_win_records
 
 if TYPE_CHECKING:
     from .enemies import Enemy
@@ -1281,15 +1281,20 @@ class PygameRenderer:
         self.screen.blit(f_surf, ((width - f_surf.get_width()) // 2, height - f_surf.get_height() - 12))
 
         if show_records:
-            self._draw_records_modal(records, ui_scale=ui_scale)
+            self._draw_records_modal(records, ui_scale=ui_scale, allowed_names=completed_campaign_names(progress))
 
         if flip:
             pygame.display.flip()
 
         return name_rect, btn_rects, items
 
-    def _draw_records_modal(self, records: Sequence[Mapping[str, str]], ui_scale: float = 1.0) -> pygame.Rect:
-        """Малює вікно таблиці рекордів поверх головного меню."""
+    def _draw_records_modal(
+        self,
+        records: Sequence[Mapping[str, str]],
+        ui_scale: float = 1.0,
+        allowed_names: Collection[str] | None = None,
+    ) -> pygame.Rect:
+        """Малює вікно таблиці рекордів поверх головного меню (лише пройдені кампанії)."""
         width, height = self.screen.get_size()
         m_font, _, m_big, m_small = self._get_scaled_fonts(ui_scale)
         shade = pygame.Surface((width, height), pygame.SRCALPHA)
@@ -1305,7 +1310,7 @@ class PygameRenderer:
         title = m_big.render("ТОП РЕКОРДІВ", True, COLORS["gold_bright"])
         self.screen.blit(title, (box.centerx - title.get_width() // 2, box.top + 20))
 
-        wins = top_win_records(records, 7)
+        wins = top_win_records(records, 7, allowed_names=allowed_names)
 
         y = box.top + int(round(78 * ui_scale))
         if wins:
@@ -1676,9 +1681,10 @@ class PygameRenderer:
         records: Sequence[dict[str, str]],
         selected_idx: int = 0,
         *,
+        allowed_names: Collection[str] | None = None,
         flip: bool = True,
     ) -> list[tuple[str, pygame.Rect]]:
-        """Малює підсумок партії, топ-3 рекордів і кнопки дій поверх лабіринту."""
+        """Малює підсумок партії, топ-3 рекордів (крім нескінченного режиму) і кнопки дій поверх лабіринту."""
         self._draw_frame(game, flip=False)
         width, height = self.screen.get_size()
 
@@ -1691,34 +1697,41 @@ class PygameRenderer:
         title_text = "ПЕРЕМОГА!" if is_win else (lose_reason.upper() if lose_reason else "ПАСТКА! ТИ ПРОГРАВ")
         title_color = COLORS["exit"] if is_win else COLORS["trap"]
 
+        stats_line = (
+            f"Гравець: {game.player.name}   |   Поверх: {game.level_index + 1} (∞)   |   "
+            f"Бали: {game.player.score}   |   Кроків: {game.player.steps}"
+            if game.endless
+            else f"Гравець: {game.player.name}   |   Бали: {game.player.score}   |   Кроків: {game.player.steps}"
+        )
         lines: list[tuple[pygame.font.Font, str, Color]] = [
             (self.font_big, title_text, title_color),
-            (
-                self.font_bold,
-                f"Гравець: {game.player.name}   |   Бали: {game.player.score}   |   Кроків: {game.player.steps}",
-                COLORS["text"],
-            ),
-            (self.font_small, "", COLORS["muted"]),
-            (self.font_bold, "Топ рекордів:", COLORS["key"]),
+            (self.font_bold, stats_line, COLORS["text"]),
         ]
 
-        wins = top_win_records(records, 3)
-        if wins:
-            for place, rec in enumerate(wins, start=1):
-                lines.append(
-                    (
-                        self.font,
-                        f"{place}. {rec.get('name', '?')} — {rec.get('score', '0')} балів "
-                        f"за {rec.get('steps', '?')} кроків ({rec.get('date', '-')})",
-                        COLORS["text"],
+        if not game.endless:
+            lines.extend(
+                [
+                    (self.font_small, "", COLORS["muted"]),
+                    (self.font_bold, "Топ рекордів:", COLORS["key"]),
+                ]
+            )
+            wins = top_win_records(records, 3, allowed_names=allowed_names)
+            if wins:
+                for place, rec in enumerate(wins, start=1):
+                    lines.append(
+                        (
+                            self.font,
+                            f"{place}. {rec.get('name', '?')} — {rec.get('score', '0')} балів "
+                            f"за {rec.get('steps', '?')} кроків ({rec.get('date', '-')})",
+                            COLORS["text"],
+                        )
                     )
-                )
-        else:
-            lines.append((self.font, "Рекордів ще немає.", COLORS["muted"]))
+            else:
+                lines.append((self.font, "Рекордів ще немає.", COLORS["muted"]))
 
         buttons: list[tuple[str, str, bool]] = (
             [("menu", "Головне меню", True), ("quit", "Вихід", False)]
-            if is_win
+            if (is_win or game.endless)
             else [("restart", "Повторити рівень", True), ("menu", "Головне меню", False), ("quit", "Вихід", False)]
         )
 
@@ -1747,12 +1760,23 @@ class PygameRenderer:
             pygame.display.flip()
         return action_rects
 
-    def show_end(self, game: Game, records: Sequence[dict[str, str]]) -> str:
+    def show_end(
+        self,
+        game: Game,
+        records: Sequence[dict[str, str]],
+        allowed_names: Collection[str] | None = None,
+    ) -> str:
         """Показує підсумок партії з вибором дії (мишка або клавіатура). Повертає 'restart', 'menu' або 'quit'."""
         selected_idx = 0
 
         while True:
-            action_rects = self.render_end_overlay(game, records, selected_idx=selected_idx, flip=True)
+            action_rects = self.render_end_overlay(
+                game,
+                records,
+                selected_idx=selected_idx,
+                allowed_names=allowed_names,
+                flip=True,
+            )
             selected_idx = min(selected_idx, len(action_rects) - 1)
 
             for event in pygame.event.get():

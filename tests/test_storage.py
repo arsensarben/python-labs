@@ -9,8 +9,10 @@ import pytest
 
 from game import (
     COMPLETED_STATUS,
+    ENDLESS_KEY_SUFFIX,
     ConsoleRenderer,
     Game,
+    completed_campaign_names,
     load_progress,
     load_records,
     make_progress_saver,
@@ -100,3 +102,33 @@ def test_top_win_records_and_show_top_ignore_malformed_scores(capsys: pytest.Cap
     out = capsys.readouterr().out
     assert "Тезей" in out
     assert "Битий" in out
+
+
+def test_top_win_records_only_includes_completed_campaign_nicks_and_excludes_endless(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """До топу рекордів потрапляють лише ніки зі статусом DONE, без нескінченного режиму й часткових карт."""
+    progress = {
+        "Тезей": COMPLETED_STATUS,
+        "ФейкБос": (9, 500, 120, ()),
+        f"Спідранер{ENDLESS_KEY_SUFFIX}": COMPLETED_STATUS,
+        "Спідранер": (4, 900, 200, ()),
+    }
+    completed = completed_campaign_names(progress)
+    assert completed == {"Тезей"}
+
+    records = [
+        {"name": "Тезей", "result": "win", "score": "420", "steps": "95", "date": "2026-12-08"},
+        {"name": "ФейкБос", "result": "win", "score": "999", "steps": "10", "date": "2026-12-08"},
+        {"name": "Тезей", "result": "win", "mode": "endless", "score": "9999", "steps": "500", "date": "2026-12-14"},
+        {"name": "Спідранер", "result": "win", "score": "1500", "steps": "80", "date": "2026-12-14"},
+    ]
+    filtered = top_win_records(records, limit=5, allowed_names=completed)
+    assert [r["name"] for r in filtered] == ["Тезей"]
+    assert filtered[0]["score"] == "420"
+
+    ConsoleRenderer().show_top(records, count=5, allowed_names=completed)
+    out = capsys.readouterr().out
+    assert "Тезей" in out
+    assert "ФейкБос" not in out
+    assert "9999" not in out

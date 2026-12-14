@@ -23,6 +23,7 @@ from .engine import Game, Player
 from .exceptions import InvalidMapError, LevelLoadError, UnreachableGoalError
 from .maze import Maze
 from .storage import (
+    completed_campaign_names,
     delete_progress,
     load_progress,
     load_records,
@@ -159,9 +160,14 @@ class ConsoleRenderer:
             return
         print(self.END_MESSAGES.get(outcome or "", "Гру завершено."))
 
-    def show_top(self, records: Sequence[dict[str, str]], count: int = 3) -> None:
+    def show_top(
+        self,
+        records: Sequence[dict[str, str]],
+        count: int = 3,
+        allowed_names: Collection[str] | None = None,
+    ) -> None:
         """Друкує найкращі перемоги за балами."""
-        wins = top_win_records(records, count)
+        wins = top_win_records(records, count, allowed_names=allowed_names)
         if not wins:
             print("Рекордів ще немає.")
             return
@@ -320,35 +326,37 @@ def _run_game_session(
         if result != "over" and not game.is_over:
             return result, gui_ui
 
-        save_result(
-            RESULTS_FILE,
-            name=game.player.name,
-            result=game.outcome,
-            steps=game.player.steps,
-            score=game.player.score,
-            level=game.level_index + 1,
-        )
-        if track_campaign and game.outcome == "win" and not game.custom_file and not game.endless:
-            save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)
-            game.delete_save(SAVE_FILE)
-
-        records = load_records(RESULTS_FILE)
-        if gui_ui is not None:
-            end_action = gui_ui.show_end(game, records)
-            if end_action == "restart":
-                game.restart_level()
-                continue
-            if game.endless and game.outcome == "lose":
-                delete_progress(PROGRESS_FILE, game.save_key)
+        is_campaign_run = track_campaign and not game.endless and not game.custom_file
+        if is_campaign_run:
+            save_result(
+                RESULTS_FILE,
+                name=game.player.name,
+                result=game.outcome,
+                steps=game.player.steps,
+                score=game.player.score,
+                level=game.level_index + 1,
+            )
+            if game.outcome == "win":
+                save_progress(PROGRESS_FILE, game.player.name, COMPLETED_STATUS)
                 game.delete_save(SAVE_FILE)
-            return str(end_action), gui_ui
 
         if game.endless and game.outcome == "lose":
             delete_progress(PROGRESS_FILE, game.save_key)
             game.delete_save(SAVE_FILE)
+
+        records = load_records(RESULTS_FILE)
+        completed_names = completed_campaign_names(load_progress(PROGRESS_FILE))
+        if gui_ui is not None:
+            end_action = gui_ui.show_end(game, records, allowed_names=completed_names)
+            if end_action == "restart" and not game.endless:
+                game.restart_level()
+                continue
+            return str(end_action), gui_ui
+
         ui.draw(game)
         ui.show_end(game.outcome, game.lose_reason)
-        ui.show_top(records)
+        if not game.endless:
+            ui.show_top(records, allowed_names=completed_names)
         return "quit", gui_ui
 
 
@@ -484,15 +492,7 @@ def main(start_gui: bool = False) -> None:
 
         progress = load_progress(PROGRESS_FILE)
         is_endless = custom_file is None and level_style == "endless"
-        reserved = (
-            set()
-            if (custom_file or is_endless)
-            else {
-                p
-                for p, status in progress.items()
-                if status == COMPLETED_STATUS and not p.endswith(ENDLESS_KEY_SUFFIX)
-            }
-        )
+        reserved = set() if (custom_file or is_endless) else completed_campaign_names(progress)
         name = ui.ask_name(reserved)
         last_name = name
 

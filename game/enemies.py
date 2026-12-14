@@ -35,7 +35,7 @@ class Enemy(ABC):
         self.charge_dir: Direction | None = None
 
     def is_aggro(self, player: Player) -> bool:
-        """Ворог бачить гравця лише тоді, коли сам перебуває в зоні видимості (поза туманом війни)."""
+        """Ворог бачить гравця лише тоді, коли сам перебуває у світлому колі огляду гравця."""
         return player.can_see(self.pos)
 
     def _wander_step(

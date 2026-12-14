@@ -40,6 +40,7 @@ from .maze import (
     validate_layout,
 )
 from .storage import (
+    completed_campaign_names,
     delete_progress,
     load_progress,
     load_records,
@@ -120,6 +121,7 @@ __all__ = [
     "VISION_RADIUS",
     "Wall",
     "build_maze_from_field",
+    "completed_campaign_names",
     "delete_progress",
     "find_cells",
     "generate_dungeon_field",

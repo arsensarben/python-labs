@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .config import COMPLETED_STATUS
+from .config import COMPLETED_STATUS, ENDLESS_KEY_SUFFIX
 
 if TYPE_CHECKING:
     from .engine import Game
@@ -35,9 +35,28 @@ def safe_int(value: Any, default: int = 0) -> int:
         return default
 
 
-def top_win_records(records: Sequence[Mapping[str, str]], limit: int = 3) -> list[Mapping[str, str]]:
-    """Повертає до `limit` найкращих переможних записів, відсортованих за балами."""
-    wins = [rec for rec in records if rec.get("result") == "win"]
+def completed_campaign_names(progress: Mapping[str, Any]) -> set[str]:
+    """Повертає множину ніків, які повністю пройшли сюжетну кампанію (статус DONE)."""
+    return {
+        name
+        for name, status in progress.items()
+        if status == COMPLETED_STATUS and not name.endswith(ENDLESS_KEY_SUFFIX)
+    }
+
+
+def top_win_records(
+    records: Sequence[Mapping[str, str]],
+    limit: int = 3,
+    allowed_names: Collection[str] | None = None,
+) -> list[Mapping[str, str]]:
+    """Повертає до `limit` найкращих переможних записів (без нескінченного режиму), відсортованих за балами."""
+    wins = [
+        rec
+        for rec in records
+        if rec.get("result") == "win"
+        and rec.get("mode") != "endless"
+        and (allowed_names is None or rec.get("name") in allowed_names)
+    ]
     wins.sort(key=lambda rec: safe_int(rec.get("score")), reverse=True)
     return wins[:limit]
 
