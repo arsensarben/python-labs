@@ -6,6 +6,7 @@ import ctypes
 import math
 import os
 import random
+import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,7 +170,7 @@ _MENU_NAV_5: dict[str, dict[int, int]] = {
 def _enable_dpi_awareness() -> None:
     """Вмикає чіткий High-DPI рендер у Windows без системного розмиття вікна при розгортанні."""
     os.environ.setdefault("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2")
-    if os.name != "nt":
+    if sys.platform != "win32":
         return
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)

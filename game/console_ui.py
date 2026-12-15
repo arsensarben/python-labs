@@ -189,7 +189,7 @@ class ConsoleRenderer:
 
 def setup_console() -> None:
     """Налаштовує UTF-8 у терміналі Windows для українського тексту та емодзі."""
-    if os.name == "nt":
+    if sys.platform == "win32":
         import ctypes
 
         ctypes.windll.kernel32.SetConsoleOutputCP(65001)
