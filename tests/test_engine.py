@@ -308,13 +308,13 @@ def test_endless_saves_and_progress_isolated_from_campaign(tmp_path: Path) -> No
     save_file = tmp_path / "savegame.pkl"
     progress_file = tmp_path / "progress.txt"
 
-    campaign = Game(Player("Арсен"), level_index=2, seed=10, endless=False)
+    campaign = Game(Player("Одіссей"), level_index=2, seed=10, endless=False)
     campaign.player.score = 150
-    endless = Game(Player("Арсен"), level_index=14, seed=20, endless=True)
+    endless = Game(Player("Одіссей"), level_index=14, seed=20, endless=True)
     endless.player.score = 990
 
-    assert campaign.save_key == "Арсен"
-    assert endless.save_key == f"Арсен{ENDLESS_KEY_SUFFIX}"
+    assert campaign.save_key == "Одіссей"
+    assert endless.save_key == f"Одіссей{ENDLESS_KEY_SUFFIX}"
 
     assert campaign.save(save_file) == "Гру збережено."
     assert endless.save(save_file) == "Гру збережено."
@@ -332,12 +332,12 @@ def test_endless_saves_and_progress_isolated_from_campaign(tmp_path: Path) -> No
     saver(campaign)
     saver(endless)
     loaded = load_progress(progress_file)
-    assert loaded["Арсен"][0] == 2  # type: ignore[index]
+    assert loaded["Одіссей"][0] == 2  # type: ignore[index]
     assert loaded[endless.save_key][0] == 14  # type: ignore[index]
 
     delete_progress(progress_file, endless.save_key)
     after_del = load_progress(progress_file)
-    assert "Арсен" in after_del
+    assert "Одіссей" in after_del
     assert endless.save_key not in after_del
 
 

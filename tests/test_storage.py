@@ -54,7 +54,7 @@ def test_progress_save_load_and_closure_factory(make_game: Callable[..., Game], 
     assert loaded["Переможець"] == COMPLETED_STATUS
 
     # Замикання зберігає актуальний стан гри у прив'язаний файл
-    game = make_game(["#####", "#@.E#", "#####"], player_name="Арсен")
+    game = make_game(["#####", "#@.E#", "#####"], player_name="Одіссей")
     game.player.score = 35
     game.player.steps = 7
     game.player.collect("факел")
@@ -62,7 +62,7 @@ def test_progress_save_load_and_closure_factory(make_game: Callable[..., Game], 
     saver = make_progress_saver(progress_file)
     saver(game)
     updated = load_progress(progress_file)
-    assert updated["Арсен"] == (0, 35, 7, ("факел",))
+    assert updated["Одіссей"] == (0, 35, 7, ("факел",))
 
 
 @pytest.mark.parametrize(

@@ -1,3 +1,24 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shadow-maze"
+version = "1.0.0"
+description = "Turn-based dungeon crawler and maze puzzle engine with procedural Growing Tree / BSP generation, BFS AI, and dual Pygame GUI & console frontends."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pygame-ce>=2.5.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "mypy>=1.10", "ruff>=0.6"]
+
+[project.scripts]
+shadow-maze = "game.console_ui:main"
+
+[tool.setuptools.packages.find]
+include = ["game*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-v"

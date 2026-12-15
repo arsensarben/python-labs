@@ -6,6 +6,7 @@ import random
 from collections import deque
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from .config import AEGIS_SPAWN_CHANCE, DIRECTIONS, ENEMY_MIN_SPAWN_DIST, Position
 
@@ -69,6 +70,14 @@ class _BSPNode:
         return self.left is None and self.right is None
 
 
+class _SplittableLeaf(NamedTuple):
+    """Листок BSP, придатний до подальшого розбиття, разом з індексом і допустимими напрямками."""
+
+    idx: int
+    node: _BSPNode
+    dirs: list[str]
+
+
 def _bsp_leaves(width: int, height: int, rng: random.Random, min_rooms: int = 5) -> list[_BSPNode]:
     """Рекурсивно ділить внутрішню область карти на неперетинні прямокутні листки BSP.
 
@@ -82,7 +91,7 @@ def _bsp_leaves(width: int, height: int, rng: random.Random, min_rooms: int = 5)
     target_rooms = max(min_rooms, min(9, (width * height) // 70))
 
     while len(leaves) < target_rooms:
-        splittable: list[tuple[int, _BSPNode, list[str]]] = []
+        splittable: list[_SplittableLeaf] = []
         for idx, leaf in enumerate(leaves):
             dirs: list[str] = []
             # Залишаємо 1 клітинку стіни між лівою і правою (або верхньою й нижньою) частинами
@@ -91,13 +100,13 @@ def _bsp_leaves(width: int, height: int, rng: random.Random, min_rooms: int = 5)
             if leaf.h >= min_leaf_h * 2 + 1:
                 dirs.append("H")
             if dirs:
-                splittable.append((idx, leaf, dirs))
+                splittable.append(_SplittableLeaf(idx, leaf, dirs))
 
         if not splittable:
             break
 
         # Частіше ділимо найбільший листок, щоб кімнати були збалансовані за площею
-        splittable.sort(key=lambda item: item[1].w * item[1].h, reverse=True)
+        splittable.sort(key=lambda item: item.node.w * item.node.h, reverse=True)
         pick_pool = splittable[: max(1, min(3, len(splittable)))]
         idx, node, dirs = rng.choice(pick_pool)
 

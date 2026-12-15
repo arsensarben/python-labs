@@ -1,10 +1,23 @@
+# Local game runtime files
 results.txt
 progress.txt
 savegame.pkl
+levels/gen_*.txt
+
+# Python / build / caches
 __pycache__/
 *.pyc
+*.egg-info/
+dist/
+build/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+
+# Environments / editors
 .venv/
 .vscode/
+
+# OS metadata
+.DS_Store
+Thumbs.db
